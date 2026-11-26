@@ -45,7 +45,9 @@ export function fetchLyrics(track) {
     let hit = await get("/get", { track_name: track.name, artist_name: track.artist, album_name: track.album, duration: dur });
     if (!hit?.syncedLyrics && !hit?.instrumental) {
       const list = (await get("/search", { track_name: cleanTitle(track.name), artist_name: track.artist })) ?? [];
-      const close = list.filter((r) => !dur || Math.abs((r.duration ?? 0) - dur) <= 4);
+      // La version la plus proche en durée du morceau joué (même intro, mêmes couplets) : c'est elle qui sera calée.
+      const gapOf = (r) => (dur ? Math.abs((r.duration ?? 0) - dur) : 0);
+      const close = list.filter((r) => gapOf(r) <= 6).sort((a, b) => gapOf(a) - gapOf(b));
       hit = close.find((r) => r.syncedLyrics) ?? (hit?.plainLyrics ? hit : null) ?? close.find((r) => r.plainLyrics || r.instrumental) ?? null;
     }
     if (!hit) return { kind: "none" };
@@ -59,6 +61,35 @@ export function fetchLyrics(track) {
   return job;
 }
 
+
+// ---------- Rythme du chant ----------
+// Les paroles ne donnent que le début de chaque ligne : pour faire avancer le surlignage mot par mot au bon
+// rythme, on mesure le débit du morceau lui-même (lettres par seconde entre deux débuts de ligne).
+
+const letters = (s) => (s.match(/[\p{L}\p{N}]/gu) ?? []).length;
+
+/** Débit du morceau en lettres par seconde (plutôt le rythme des lignes enchaînées que celui des pauses). */
+export function deliveryRate(items) {
+  const rates = [];
+  for (const it of items) {
+    if (it.gap || !it.text) continue;
+    const secs = (it.end - it.t) / 1000;
+    const n = letters(it.text);
+    if (secs >= 0.8 && secs <= 7 && n >= 6) rates.push(n / secs);
+  }
+  if (rates.length < 3) return 13;
+  rates.sort((a, b) => a - b);
+  // 70e centile : les lignes suivies d'une pause font baisser la moyenne, on garde le rythme « chanté ».
+  const r = rates[Math.min(rates.length - 1, Math.floor(rates.length * 0.7))];
+  return Math.max(7, Math.min(32, r));
+}
+
+/** Durée réellement chantée d'une ligne : son nombre de lettres au débit du morceau, sans dépasser la ligne suivante. */
+export function singDuration(it, cps) {
+  const room = Math.max(300, it.end - it.t - 120);
+  const sung = (letters(it.text) / cps) * 1000;
+  return Math.min(room, Math.max(450, sung));
+}
 // ---------- Affichage ----------
 
 export class LyricsView {
@@ -204,6 +235,8 @@ export class LyricsView {
       items.push({ t: l.t, text: l.text });
     });
     items.forEach((it, i) => (it.end = items[i + 1]?.t ?? Math.max(it.t + 5000, track.duration ?? 0)));
+    // Débit propre à ce morceau (rap rapide ou ballade) : sert à faire avancer le surlignage au bon rythme.
+    const cps = deliveryRate(items);
 
     for (const it of items) {
       const el = document.createElement(it.gap ? "div" : "p");
@@ -214,7 +247,7 @@ export class LyricsView {
         // Chaque mot s'illumine à son tour, au prorata de sa longueur.
         const words = it.text.split(/\s+/);
         const chars = words.reduce((n, w) => n + w.length + 1, 0);
-        const singEnd = it.t + Math.min(it.end - it.t, 500 + it.text.length * 90);
+        const singEnd = it.t + singDuration(it, cps);
         let acc = 0;
         it.words = words.map((w, k) => {
           const span = Object.assign(document.createElement("span"), { className: "ly-w", textContent: w });
