@@ -1,0 +1,180 @@
+// Petit client pour la Web API Spotify.
+
+import { getToken } from "./auth.js";
+
+const BASE = "https://api.spotify.com/v1";
+
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function api(path, { method = "GET", body, query } = {}) {
+  const url = new URL(BASE + path);
+  if (query) for (const [k, v] of Object.entries(query)) if (v != null) url.searchParams.set(k, v);
+
+  const send = async (force = false) => {
+    const token = await getToken(force); // AuthError (status 401 ou 0) si impossible
+    try {
+      return await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new ApiError(0, "Pas de connexion internet pour l'instant.");
+    }
+  };
+
+  let res = await send();
+  // Jeton refusé (expiré pendant que le PC dormait…) : on le renouvelle et on réessaie une fois.
+  if (res.status === 401) res = await send(true);
+  // Limite de requêtes : on attend ce que Spotify demande, une seule fois.
+  if (res.status === 429) {
+    const wait = Math.min(Number(res.headers.get("Retry-After") || 1), 10);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    res = await send();
+  }
+  if (!res.ok) {
+    let msg = `Erreur ${res.status}`;
+    try { msg = (await res.json()).error?.message || msg; } catch {}
+    throw new ApiError(res.status, msg);
+  }
+  if (res.status === 204) return null;
+  // Certaines commandes (suivant, précédent…) renvoient un simple identifiant au lieu de JSON.
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export const me = () => api("/me");
+export const playbackState = () => api("/me/player", { query: { additional_types: "episode" } });
+export const devices = () => api("/me/player/devices");
+export const resume = (deviceId) => api("/me/player/play", { method: "PUT", query: { device_id: deviceId } });
+export const pause = (deviceId) => api("/me/player/pause", { method: "PUT", query: { device_id: deviceId } });
+export const next = (deviceId) => api("/me/player/next", { method: "POST", query: { device_id: deviceId } });
+export const previous = (deviceId) => api("/me/player/previous", { method: "POST", query: { device_id: deviceId } });
+export const seek = (deviceId, ms) =>
+  api("/me/player/seek", { method: "PUT", query: { position_ms: Math.round(ms), device_id: deviceId } });
+export const volume = (deviceId, percent) =>
+  api("/me/player/volume", { method: "PUT", query: { volume_percent: Math.round(percent), device_id: deviceId } });
+export const queue = () => api("/me/player/queue");
+export const addToQueue = (uri, deviceId) =>
+  api("/me/player/queue", { method: "POST", query: { uri, device_id: deviceId } });
+
+/** Premier titre Spotify correspondant à « titre + artiste » (ou null). */
+export async function findTrack(title, artist) {
+  const res = await api("/search", { query: { q: `track:${title} artist:${artist}`, type: "track", limit: 5 } });
+  const items = res?.tracks?.items ?? [];
+  const a = artist.toLowerCase();
+  return items.find((t) => t.artists?.some((x) => x.name?.toLowerCase() === a)) ?? null;
+}
+export const likedCount = () => api("/me/tracks", { query: { limit: 1 } }).then((r) => r?.total ?? 0);
+
+export async function myPlaylists(max = 300) {
+  const out = [];
+  let offset = 0;
+  while (out.length < max) {
+    const page = await api("/me/playlists", { query: { limit: 50, offset } });
+    out.push(...(page?.items ?? []).filter(Boolean));
+    if (!page?.next) break;
+    offset += 50;
+  }
+  return out;
+}
+
+export const transfer = (deviceId, play = true) =>
+  api("/me/player", { method: "PUT", body: { device_ids: [deviceId], play } });
+
+/** Lance une playlist / un album, éventuellement à partir d'un titre précis. */
+export const playContext = (deviceId, contextUri, offsetUri) =>
+  api("/me/player/play", {
+    method: "PUT",
+    query: { device_id: deviceId },
+    body: { context_uri: contextUri, ...(offsetUri ? { offset: { uri: offsetUri } } : {}) },
+  });
+
+/** Retire un titre d'une playlist (toutes ses occurrences). Nouvelle adresse « items », sinon l'ancienne « tracks ». */
+export async function removeFromPlaylist(playlistId, uri) {
+  try {
+    return await api(`/playlists/${playlistId}/items`, { method: "DELETE", body: { items: [{ uri }] } });
+  } catch (e) {
+    if (![400, 404, 405].includes(e.status)) throw e;
+    return api(`/playlists/${playlistId}/tracks`, { method: "DELETE", body: { tracks: [{ uri }] } });
+  }
+}
+
+/** Recherche de titres, albums et artistes. */
+export const search = (q) =>
+  api("/search", { query: { q, type: "track,album,artist", limit: 8, market: "from_token" } });
+
+export const playlist = (id) => api(`/playlists/${id}`, { query: { market: "from_token" } });
+
+/** Titres d'une playlist, par paquets de 100. Nouvelle adresse « items », sinon l'ancienne « tracks ». */
+export async function playlistItems(id, offset) {
+  const query = { limit: 100, offset, market: "from_token" };
+  try {
+    return await api(`/playlists/${id}/items`, { query });
+  } catch (e) {
+    if (![400, 404, 405].includes(e.status)) throw e;
+    return api(`/playlists/${id}/tracks`, { query });
+  }
+}
+
+export const track = (id) => api(`/tracks/${id}`, { query: { market: "from_token" } });
+export const artist = (id) => api(`/artists/${id}`);
+export const artistAlbums = (id) =>
+  api(`/artists/${id}/albums`, { query: { include_groups: "album,single", limit: 20, market: "from_token" } });
+
+/** Titres populaires d'un artiste ; si Spotify ne donne plus cette liste, on cherche ses titres les plus connus. */
+export async function artistTopTracks(id, name) {
+  try {
+    const r = await api(`/artists/${id}/top-tracks`, { query: { market: "from_token" } });
+    if (r?.tracks?.length) return r.tracks;
+  } catch {}
+  const s = await api("/search", { query: { q: `artist:"${name}"`, type: "track", limit: 10, market: "from_token" } }).catch(() => null);
+  return (s?.tracks?.items ?? []).filter((t) => t.artists?.some((a) => a.id === id));
+}
+
+// ---------- Titres likés ----------
+// Ancienne adresse « /me/tracks », nouvelle « /me/library » : on essaie l'une puis l'autre.
+
+async function library(method, ids, path = "") {
+  try {
+    return await api(`/me/tracks${path}`, { method, query: { ids: ids.join(",") } });
+  } catch (e) {
+    if (![400, 404, 405, 410].includes(e.status)) throw e;
+    return api(`/me/library${path}`, { method, query: { uris: ids.map((id) => `spotify:track:${id}`).join(",") } });
+  }
+}
+export const isLiked = (id) => library("GET", [id], "/contains").then((r) => !!r?.[0]);
+export const likeTrack = (id) => library("PUT", [id]);
+export const unlikeTrack = (id) => library("DELETE", [id]);
+
+export const likedTracks = (offset) => api("/me/tracks", { query: { limit: 50, offset, market: "from_token" } });
+
+export const album = (id) => api(`/albums/${id}`, { query: { market: "from_token" } });
+export const albumTracks = (id, offset) =>
+  api(`/albums/${id}/tracks`, { query: { limit: 50, offset, market: "from_token" } });
+
+export const setShuffle = (deviceId, on) =>
+  api("/me/player/shuffle", { method: "PUT", query: { state: on, device_id: deviceId } });
+
+export const setRepeat = (deviceId, mode) =>
+  api("/me/player/repeat", { method: "PUT", query: { state: mode, device_id: deviceId } });
+
+/** Plus petite image d'au moins `min` px (ou la plus grande à défaut). */
+export function pickImage(images, min = 64) {
+  if (!images?.length) return "";
+  const sorted = [...images].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
+  return (sorted.find((i) => (i.width ?? 0) >= min) ?? sorted.at(-1)).url;
+}

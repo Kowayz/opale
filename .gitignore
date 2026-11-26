@@ -1,0 +1,19 @@
+# Dépendances et fichiers générés
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+dist/
+
+# Installateurs compilés (publiés dans les « Releases » GitHub, pas dans le code)
+installateur/
+*.exe
+*.msi
+
+# Clés et secrets : ne jamais publier
+*.key
+*.key.pub
+.env
+
+# Divers
+.DS_Store
+Thumbs.db

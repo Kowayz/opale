@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Opale : un anneau irisé (le « O ») autour d'un bouton lecture, sur une tuile de verre sombre. -->
+  <defs>
+    <linearGradient id="tile-bg" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#1d1a33"/>
+      <stop offset="1" stop-color="#09090f"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="40" y="40" width="944" height="944" rx="236"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="62"/>
+    </filter>
+    <filter id="haze" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="120"/>
+    </filter>
+    <mask id="ring">
+      <circle cx="512" cy="512" r="296" fill="#fff"/>
+      <circle cx="512" cy="512" r="180" fill="#000"/>
+    </mask>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.6"/>
+      <stop offset="0.42" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.85" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="play" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6e2ff"/>
+    </linearGradient>
+    <g id="blobs">
+      <circle cx="340" cy="320" r="215" fill="#ff7ac8"/>
+      <circle cx="710" cy="340" r="205" fill="#5fd4ff"/>
+      <circle cx="700" cy="705" r="215" fill="#79ffc6"/>
+      <circle cx="320" cy="710" r="195" fill="#ffc46e"/>
+    </g>
+  </defs>
+
+  <!-- Tuile -->
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#tile-bg)"/>
+    <use href="#blobs" filter="url(#haze)" opacity="0.34"/>
+  </g>
+  <rect x="41.5" y="41.5" width="941" height="941" rx="234.5" fill="none" stroke="#fff" stroke-opacity="0.13" stroke-width="3"/>
+
+  <!-- Anneau d'opale -->
+  <g mask="url(#ring)">
+    <rect width="1024" height="1024" fill="#8c78ff"/>
+    <use href="#blobs" filter="url(#soft)"/>
+    <rect x="200" y="200" width="624" height="624" fill="url(#sheen)"/>
+  </g>
+  <circle cx="512" cy="512" r="294" fill="none" stroke="#fff" stroke-opacity="0.38" stroke-width="4"/>
+  <circle cx="512" cy="512" r="182" fill="none" stroke="#000" stroke-opacity="0.25" stroke-width="5"/>
+
+  <!-- Lecture -->
+  <!-- Même triangle arrondi que le bouton lecture de l'appli (grille 24 px, agrandi ×12). -->
+  <path transform="translate(512 512) scale(12) translate(-13.3 -12)" fill="url(#play)"
+        d="M7.2 5.2v13.6c0 .9 1 1.46 1.77.98l10.9-6.8a1.15 1.15 0 0 0 0-1.96L8.97 4.22C8.2 3.74 7.2 4.3 7.2 5.2z"/>
+</svg>
