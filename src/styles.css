@@ -156,10 +156,37 @@ body.playing .b1 { animation: drift1 26s ease-in-out infinite alternate, breathe
 .brand {
   display: flex;
   align-items: center;
-  padding: 0 6px;
+  height: 34px;
+  padding: 0 10px 0 6px;
   gap: 10px;
+  border-radius: 999px;
   color: var(--text);
+  transition: background 0.2s, transform 0.2s var(--ease);
 }
+/* Logo cliquable : léger halo au survol, petit enfoncement au clic. */
+.brand:hover { background: rgba(255, 255, 255, 0.06); }
+.brand:active { transform: scale(0.97); }
+
+/* Bulle « En cours » : n'apparaît que sur une autre page (album, playlist, artiste, recherche). */
+.home-btn {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: color-mix(in oklab, var(--accent) 16%, rgba(255, 255, 255, 0.06));
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+  transition: background 0.2s, transform 0.2s var(--ease);
+}
+.home-btn svg { width: 16px; height: 16px; color: var(--accent); }
+.home-btn:hover { background: color-mix(in oklab, var(--accent) 26%, rgba(255, 255, 255, 0.08)); transform: translateY(-1px); }
+.home-btn:active { transform: scale(0.96); }
+body.album-open .home-btn, body.search-open .home-btn { display: flex; animation: update-in 0.4s var(--ease) backwards; }
+body.booting .home-btn { display: none; }
 
 /* Petit anneau d'opale : il prend les couleurs de la pochette et tourne pendant la lecture.
    Au centre, le petit triangle « lecture » de l'icône de l'appli.

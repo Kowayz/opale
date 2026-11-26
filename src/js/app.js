@@ -1336,6 +1336,15 @@ function showAlbumLink(album) {
 }
 $("album-link").addEventListener("click", () => openAlbum($("album-link").dataset.uri));
 
+/** Retour au lecteur : on ferme les pages ouvertes (album, artiste, recherche…). Les paroles restent comme tu les avais. */
+function goHome() {
+  if (albumPage.isOpen) albumPage.close();
+  if (searchPage.isOpen) closeSearch();
+  if (!rowMenu.hidden) closeRowMenu();
+}
+$("brand").addEventListener("click", goHome);
+$("home-btn").addEventListener("click", goHome);
+
 // ---------- Recherche ----------
 
 const searchPage = new SearchPage($("search"), {

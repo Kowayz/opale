@@ -1,9 +1,8 @@
-# Publie une nouvelle version d'Opale sur GitHub (Kowayz/opale).
+﻿# Publie une nouvelle version d'Opale sur GitHub (Kowayz/opale).
 # Usage : .\release.ps1 -Notes "Ce qui change"
 # La version est celle de src-tauri\tauri.conf.json. La clé de signature reste sur le PC
 # (%USERPROFILE%\.opale\opale-updater.key) : sans elle, les applis installées refuseraient la mise à jour.
 param([string]$Notes = "Améliorations et corrections.", [string]$Body = "")
-$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $conf = Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json
@@ -16,7 +15,7 @@ if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoo
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 
 Write-Host "Compilation d'Opale $ver…"
-npx tauri build
+npx tauri build 2>&1 | ForEach-Object { "$_" }
 if ($LASTEXITCODE -ne 0) { throw "La compilation a échoué." }
 
 $dir = Join-Path $env:CARGO_TARGET_DIR "release\bundle\nsis"
