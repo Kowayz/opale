@@ -75,7 +75,7 @@ function playbackPosition() {
 function syncClock(state, id) {
   const c = S.clock;
   const drift = Math.abs(playbackPosition() - state.position);
-  if (c && c.id === id && c.paused === state.paused && !state.paused && drift < 450) return;
+  if (c && c.id === id && c.paused === state.paused && !state.paused && drift < 250) return; // petits écarts : on garde l'horloge locale, plus fluide
   S.clock = { id, position: state.position, at: Date.now(), paused: state.paused, duration: state.duration };
 }
 

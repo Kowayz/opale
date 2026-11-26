@@ -75,7 +75,18 @@ export class LyricsView {
     this.onAvailability = onAvailability ?? (() => {});
     this.list = Object.assign(document.createElement("div"), { className: "ly-track" });
     this.status = Object.assign(document.createElement("div"), { className: "ly-status" });
-    root.append(this.list, this.status);
+    // Le fondu haut/bas s'applique à cette zone ; le réglage de synchro reste au-dessus, bien net.
+    this.viewport = Object.assign(document.createElement("div"), { className: "ly-viewport" });
+    this.viewport.append(this.list, this.status);
+    root.append(this.viewport, this.buildSync());
+    this.offsets = (() => {
+      try {
+        return JSON.parse(localStorage.getItem("lyricsOffsets") || "{}");
+      } catch {
+        return {};
+      }
+    })();
+    this.offset = 0;
 
     this.items = [];
     this.kind = null;
@@ -90,8 +101,32 @@ export class LyricsView {
     this.gen = 0; // numéro de la boucle d'animation en cours (une seule à la fois)
   }
 
-  /** Mode paroles activé : on cherche les paroles de chaque titre (l'affichage est géré par l'appli). */
-  setVisible(on) {
+  /** Petit réglage « − Synchro + » : décale les paroles de ¼ s, mémorisé pour chaque titre. */
+  buildSync() {
+    const box = Object.assign(document.createElement("div"), { className: "ly-sync", hidden: true });
+    const minus = Object.assign(document.createElement("button"), { className: "ly-sync-btn", textContent: "−", title: "Paroles plus tôt" });
+    const plus = Object.assign(document.createElement("button"), { className: "ly-sync-btn", textContent: "+", title: "Paroles plus tard" });
+    this.syncLabel = Object.assign(document.createElement("button"), { className: "ly-sync-label", title: "Remettre la synchro d'origine" });
+    minus.addEventListener("click", () => this.setOffset(this.offset + 250)); // en avance = on avance la position lue
+    plus.addEventListener("click", () => this.setOffset(this.offset - 250));
+    this.syncLabel.addEventListener("click", () => this.setOffset(0));
+    box.append(minus, this.syncLabel, plus);
+    this.syncBox = box;
+    return box;
+  }
+
+  setOffset(ms, save = true) {
+    this.offset = Math.max(-5000, Math.min(5000, ms));
+    const s = -this.offset / 1000; // affiché comme un décalage des paroles : + = plus tard
+    this.syncLabel.textContent = this.offset ? `${s > 0 ? "+" : "−"}${Math.abs(s).toLocaleString("fr-FR")} s` : "Synchro";
+    this.syncBox.classList.toggle("shifted", !!this.offset);
+    if (!save || !this.loadedId) return;
+    if (this.offset) this.offsets[this.loadedId] = this.offset;
+    else delete this.offsets[this.loadedId];
+    localStorage.setItem("lyricsOffsets", JSON.stringify(this.offsets));
+  }
+
+  /** Mode paroles activé : on cherche les paroles de chaque titre (l'affichage est géré par l'appli). */  setVisible(on) {
     if (on === this.visible) return;
     this.visible = on;
     if (on) {
@@ -111,6 +146,8 @@ export class LyricsView {
     const t = this.want;
     if (!t?.id || t.id === this.loadedId) return;
     this.loadedId = t.id;
+    this.setOffset(this.offsets[t.id] ?? 0, false);
+    this.syncBox.hidden = true;
     this.kind = null;
     this.items = [];
     this.active = -1;
@@ -143,6 +180,7 @@ export class LyricsView {
     if (res.kind === "instrumental") return this.showStatus("♪  Morceau instrumental");
     this.showStatus("");
     this.kind = res.kind;
+    this.syncBox.hidden = res.kind !== "synced"; // le réglage n'a de sens qu'avec des paroles minutées
 
     if (res.kind === "plain") {
       this.root.classList.add("plain");
@@ -205,7 +243,7 @@ export class LyricsView {
     }
     requestAnimationFrame(() => this.loop(g));
 
-    const pos = this.getPosition() + LEAD_MS;
+    const pos = this.getPosition() + LEAD_MS + this.offset;
     let a = -1;
     for (let i = 0; i < this.items.length && this.items[i].t <= pos; i++) a = i;
     if (a !== this.active) {

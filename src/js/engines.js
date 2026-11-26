@@ -181,7 +181,10 @@ export class DesktopEngine {
   async poll() {
     let pb;
     try {
+      const t0 = performance.now();
       pb = await sp.playbackState();
+      // Le temps que la réponse arrive, la chanson a avancé : on compte la moitié de l'aller-retour.
+      this.latency = Math.min(600, (performance.now() - t0) / 2);
     } catch (e) {
       if (e.status === 401) this.h.onError(e.message, { auth: true });
       return;
@@ -210,7 +213,7 @@ export class DesktopEngine {
     this.stateAt = Date.now();
     this.state = {
       paused: !pb.is_playing,
-      position: pb.progress_ms ?? 0,
+      position: (pb.progress_ms ?? 0) + (pb.is_playing ? this.latency ?? 0 : 0),
       duration: it.duration_ms ?? 0,
       shuffle: !!pb.shuffle_state,
       repeat_mode: { off: 0, context: 1, track: 2 }[pb.repeat_state] ?? 0,

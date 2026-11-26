@@ -132,17 +132,64 @@ export async function playlistItems(id, offset) {
 
 export const track = (id) => api(`/tracks/${id}`, { query: { market: "from_token" } });
 export const artist = (id) => api(`/artists/${id}`);
-export const artistAlbums = (id) =>
-  api(`/artists/${id}/albums`, { query: { include_groups: "album,single", limit: 20, market: "from_token" } });
+const normName = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s*[([].*?[)\]]\s*/g, " ").trim();
 
-/** Titres populaires d'un artiste ; si Spotify ne donne plus cette liste, on cherche ses titres les plus connus. */
+/**
+ * Discographie d'un artiste : albums et singles / EP, du plus récent au plus ancien, sans doublons.
+ * Spotify limite maintenant les listes à 10 par demande pour les applis en mode développement :
+ * on demande donc par paquets de 10, et si cette adresse est refusée, on passe par la recherche.
+ */
+export async function artistReleases(id, name) {
+  const all = [];
+  try {
+    for (let offset = 0; offset < 60; offset += 10) {
+      const r = await api(`/artists/${id}/albums`, { query: { include_groups: "album,single", limit: 10, offset, market: "from_token" } });
+      all.push(...(r?.items ?? []).filter(Boolean));
+      if (!r?.next) break;
+    }
+  } catch {}
+  if (!all.length) {
+    for (let offset = 0; offset < 40; offset += 10) {
+      const s = await api("/search", { query: { q: `artist:"${name}"`, type: "album", limit: 10, offset, market: "from_token" } }).catch(() => null);
+      all.push(...(s?.albums?.items ?? []).filter((a) => a?.artists?.some((x) => x.id === id)));
+      if (!s?.albums?.next) break;
+    }
+  }
+  // Même sortie en plusieurs exemplaires (version explicite / clean, pays…) : on n'en garde qu'une.
+  const seen = new Map();
+  for (const a of all) {
+    const key = `${normName(a.name)}|${a.album_type}`;
+    const prev = seen.get(key);
+    if (!prev || (a.total_tracks ?? 0) > (prev.total_tracks ?? 0)) seen.set(key, a);
+  }
+  const list = [...seen.values()].sort((a, b) => (b.release_date ?? "").localeCompare(a.release_date ?? ""));
+  return {
+    albums: list.filter((a) => a.album_type === "album" || a.album_type === "compilation"),
+    singles: list.filter((a) => a.album_type === "single"),
+    latest: list[0] ?? null,
+  };
+}
+
+/** Titres populaires d'un artiste (jusqu'à 10) ; sinon ses titres les plus connus via la recherche. */
 export async function artistTopTracks(id, name) {
   try {
     const r = await api(`/artists/${id}/top-tracks`, { query: { market: "from_token" } });
-    if (r?.tracks?.length) return r.tracks;
+    if (r?.tracks?.length) return r.tracks.slice(0, 10);
   } catch {}
-  const s = await api("/search", { query: { q: `artist:"${name}"`, type: "track", limit: 10, market: "from_token" } }).catch(() => null);
-  return (s?.tracks?.items ?? []).filter((t) => t.artists?.some((a) => a.id === id));
+  const out = [];
+  const seen = new Set();
+  for (let offset = 0; offset < 30 && out.length < 10; offset += 10) {
+    const s = await api("/search", { query: { q: `artist:"${name}"`, type: "track", limit: 10, offset, market: "from_token" } }).catch(() => null);
+    for (const t of s?.tracks?.items ?? []) {
+      const key = normName(t.name);
+      if (t.artists?.some((a) => a.id === id) && !seen.has(key)) {
+        seen.add(key);
+        out.push(t);
+      }
+    }
+    if (!s?.tracks?.next) break;
+  }
+  return out.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0)).slice(0, 10);
 }
 
 // ---------- Titres likés ----------

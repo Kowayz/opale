@@ -223,9 +223,16 @@ export class AlbumPage {
 
   async loadArtist(id, key) {
     const a = await sp.artist(id);
-    const [top, albums] = await Promise.all([sp.artistTopTracks(id, a.name).catch(() => []), sp.artistAlbums(id).catch(() => null)]);
+    const [top, releases] = await Promise.all([
+      sp.artistTopTracks(id, a.name).catch(() => []),
+      sp.artistReleases(id, a.name).catch(() => ({ albums: [], singles: [], latest: null })),
+    ]);
     if (this.key !== key) return;
     const followers = a.followers?.total;
+    const counts = [
+      releases.albums.length && `${releases.albums.length} album${releases.albums.length > 1 ? "s" : ""}`,
+      releases.singles.length && `${releases.singles.length} single${releases.singles.length > 1 ? "s" : ""}`,
+    ].filter(Boolean);
     this.render({
       mode: "artist",
       uri: a.uri,
@@ -233,37 +240,123 @@ export class AlbumPage {
       name: a.name,
       images: a.images,
       lead: (a.genres ?? []).slice(0, 2).join(", ") || "Artiste",
-      extra: followers ? `${followers.toLocaleString("fr-FR")} abonnés` : "",
+      extra: [followers ? `${followers.toLocaleString("fr-FR")} abonnés` : "", ...counts].filter(Boolean).join(" · "),
       total: top.length,
       listTitle: "Titres populaires",
       foot: "",
     }, top);
-    this.renderAlbums((albums?.items ?? []).filter(Boolean));
+    this.collapseTop(5);
+    this.renderDiscography(releases);
   }
 
-  /** Grille d'albums / singles (page artiste). */
-  renderAlbums(albums) {
+  /** Titres populaires : 5 affichés, un bouton pour voir les suivants. */
+  collapseTop(n) {
+    this.q(".al-toggle")?.remove();
+    const rows = [...this.q(".al-tracks").children];
+    if (rows.length <= n) return;
+    rows.slice(n).forEach((li) => li.classList.add("collapsed"));
+    const b = node("button", "al-toggle", "Afficher plus");
+    b.addEventListener("click", () => {
+      const open = b.classList.toggle("open");
+      rows.slice(n).forEach((li, i) => {
+        li.classList.toggle("collapsed", !open);
+        if (open) li.style.animationDelay = `${i * 30}ms`;
+      });
+      b.textContent = open ? "Afficher moins" : "Afficher plus";
+    });
+    this.q(".al-tracks").after(b);
+  }
+
+  /** Discographie : dernière sortie mise en avant, puis albums et singles en rangées qui défilent. */
+  renderDiscography({ albums, singles, latest }) {
     const box = this.q(".al-extra");
     box.replaceChildren();
-    box.hidden = !albums.length;
-    if (!albums.length) return;
-    const grid = node("div", "sr-grid");
-    albums.forEach((al, i) => {
+    box.hidden = !latest;
+    if (!latest) return;
+
+    // Dernière sortie : une grande carte.
+    const card = node("div", "al-latest enter");
+    const art = node("img", "al-latest-art");
+    art.alt = "";
+    art.src = sp.pickImage(latest.images, 300);
+    const txt = node("div", "al-latest-txt");
+    const kind = latest.album_type === "single" ? (latest.total_tracks >= 4 ? "EP" : "Single") : "Album";
+    txt.append(
+      node("span", "al-latest-tag", "Dernière sortie"),
+      node("b", "", latest.name),
+      node("small", "", [kind, releaseDate(latest), latest.total_tracks ? `${latest.total_tracks} titre${latest.total_tracks > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ")),
+    );
+    card.append(art, txt, this.fab(() => this.h.onPlay(latest.uri), `Écouter « ${latest.name} »`));
+    card.addEventListener("click", () => this.h.onOpenAlbum?.(latest.uri));
+    box.append(card);
+
+    // Les rangées (sans répéter la dernière sortie si c'est la seule de sa catégorie).
+    if (albums.length) box.append(this.shelf("Albums", albums));
+    if (singles.length) box.append(this.shelf("Singles et EP", singles));
+  }
+
+  /** Bouton lecture rond qui apparaît au survol d'une carte. */
+  fab(onClick, title) {
+    const b = node("button", "sr-fab");
+    b.title = title;
+    b.append(svgUse("i-play"));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return b;
+  }
+
+  /** Rangée horizontale de pochettes, avec flèches pour défiler. */
+  shelf(title, items) {
+    const sec = node("section", "al-shelf-sec");
+    const head = node("div", "al-shelf-head");
+    const prev = node("button", "icon-btn al-shelf-nav");
+    const next = node("button", "icon-btn al-shelf-nav");
+    prev.title = "Précédents";
+    next.title = "Suivants";
+    prev.append(svgUse("i-back"));
+    next.append(svgUse("i-back"));
+    next.classList.add("next");
+    head.append(node("h2", "sr-h", title), node("span", "al-shelf-count", String(items.length)), node("span", "al-shelf-fill"), prev, next);
+    const row = node("div", "al-shelf");
+    items.forEach((al, i) => {
       const card = node("div", "sr-card enter");
-      card.style.animationDelay = `${150 + i * 30}ms`;
-      const art = node("div", "sr-card-art");
+      card.style.animationDelay = `${120 + Math.min(i, 8) * 35}ms`;
+      const artBox = node("div", "sr-card-art");
       const img = node("img");
       img.alt = "";
       img.loading = "lazy";
       img.src = sp.pickImage(al.images, 300);
-      art.append(img);
-      card.append(art, node("div", "sr-card-name", al.name), node("div", "sr-card-sub", [al.release_date?.slice(0, 4), al.album_type === "single" ? "Single" : "Album"].filter(Boolean).join(" · ")));
+      artBox.append(img, this.fab(() => this.h.onPlay(al.uri), `Écouter « ${al.name} »`));
+      card.append(artBox, node("div", "sr-card-name", al.name), node("div", "sr-card-sub", al.release_date?.slice(0, 4) ?? ""));
+      card.title = al.name;
       card.addEventListener("click", () => this.h.onOpenAlbum?.(al.uri));
-      grid.append(card);
+      row.append(card);
     });
-    box.append(node("h2", "sr-h", "Albums et singles"), grid);
+    const step = () => Math.max(200, row.clientWidth * 0.8);
+    prev.addEventListener("click", () => row.scrollBy({ left: -step(), behavior: "smooth" }));
+    next.addEventListener("click", () => row.scrollBy({ left: step(), behavior: "smooth" }));
+    // Flèches grisées quand on est au bout.
+    const update = () => {
+      prev.disabled = row.scrollLeft < 4;
+      next.disabled = row.scrollLeft + row.clientWidth > row.scrollWidth - 4;
+    };
+    row.addEventListener("scroll", update, { passive: true });
+    requestAnimationFrame(update);
+    // Molette verticale = défilement horizontal, pour la souris classique.
+    row.addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && row.scrollWidth > row.clientWidth) {
+        const atEdge = (e.deltaY < 0 && row.scrollLeft <= 0) || (e.deltaY > 0 && row.scrollLeft + row.clientWidth >= row.scrollWidth - 1);
+        if (!atEdge) {
+          e.preventDefault();
+          row.scrollBy({ left: e.deltaY });
+        }
+      }
+    }, { passive: false });
+    sec.append(head, row);
+    return sec;
   }
-
   async loadLiked(userId, key) {
     const page = await sp.likedTracks(0);
     const first = (page?.items ?? []).map(trackOf).filter(playable);
@@ -313,6 +406,7 @@ export class AlbumPage {
     this.root.classList.toggle("thumbs", c.mode !== "album");
     this.root.classList.toggle("artist-mode", c.mode === "artist");
     this.q(".al-list-head span:nth-child(2)").textContent = c.listTitle || "Titre";
+    this.q(".al-toggle")?.remove();
     if (c.mode !== "artist") {
       this.q(".al-extra").hidden = true;
       this.q(".al-extra").replaceChildren();
