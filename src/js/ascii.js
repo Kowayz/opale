@@ -165,6 +165,11 @@ const TEMPLATE = `
           <div class="title glow" id="title"></div>
           <div class="artist" id="artist"></div>
           <div class="stat" id="stat"></div>
+          <div class="acts" id="acts">
+            <button class="act" id="bDjSw" title="Le DJ change de sélection" hidden>[dj · choisis pour moi]</button>
+            <button class="act" id="bMore" title="Le Radar t'emmène plus loin dans cette ambiance" hidden>[+ plus comme ça]</button>
+            <button class="act" id="bLess" title="Le Radar passe à une autre ambiance, prise dans tes écoutes" hidden>[~ changer d'ambiance]</button>
+          </div>
         </div>
       </section>
       <section class="lyrics" id="lyrics"><div class="lyr-in" id="lyrIn"></div></section>
@@ -176,6 +181,7 @@ const TEMPLATE = `
       <div class="tabs"><button class="tab on" data-tab="pQueue">à suivre</button><button class="tab" data-tab="pPl">playlists</button></div>
       <div class="pane on" id="pQueue"></div>
       <div class="pane" id="pPl">
+        <button class="dj" title="Lancer le DJ Spotify"><span class="eq"><i>|</i><i>|</i><i>|</i><i>|</i><i>|</i></span><span class="qt"><span class="t">DJ</span><span class="a">ton DJ perso, choisi par Spotify</span></span><span class="go"></span></button>
         <label class="filter">&gt;<input id="plq" placeholder="filtrer les playlists" spellcheck="false" autocomplete="off"></label>
         <div id="pllist"></div>
       </div>
@@ -208,6 +214,8 @@ const TEMPLATE = `
 </div>
 <div class="crt"></div>
 </div>`;
+
+const DJ_CARD = `<button class="dj" title="Lancer le DJ Spotify"><span class="eq"><i>|</i><i>|</i><i>|</i><i>|</i><i>|</i></span><span class="qt"><span class="t">DJ</span><span class="a">ton DJ perso, choisi par Spotify</span></span><span class="go"></span></button>`;
 
 // ---------- Thème ----------
 
@@ -920,6 +928,12 @@ export class AsciiTheme {
     else this.show("coll", { type: "playlist", id: pl.id, name: pl.name });
   }
 
+  /** DJ Spotify : lancé par le même chemin que la carte DJ du thème Verre, puis retour sur la pochette. */
+  launchDj() {
+    document.getElementById("dj-card")?.click();
+    this.show("play");
+  }
+
   libraryList() {
     const out = [];
     if (this.lib.userId) out.push({ liked: true, name: "Titres likés" });
@@ -938,6 +952,9 @@ export class AsciiTheme {
       v.innerHTML = "";
       const p = el("div", "panel");
       p.append(el("div", "sq", "tape pour chercher · <b>entrée</b> lance le meilleur résultat · <b>échap</b> ferme"));
+      const dj = el("div", "", DJ_CARD).firstChild;
+      dj.onclick = () => this.launchDj();
+      p.append(dj);
       const pls = this.libraryList().slice(0, 18);
       if (pls.length) {
         p.append(el("h4", "", "// TES PLAYLISTS"));
@@ -1159,6 +1176,19 @@ export class AsciiTheme {
     });
     like.onclick = () => likeSrc?.click();
     $("bRep").onclick = () => document.getElementById("repeat")?.click();
+    // DJ Spotify : carte dans les playlists ; pendant qu'il joue, « choisis pour moi » lui fait changer de sélection.
+    this.sr.querySelector("#pPl .dj").onclick = () => this.launchDj();
+    const djSw = $("bDjSw");
+    mirror("dj-actions", (src) => {
+      djSw.hidden = src.hidden;
+      this.root.classList.toggle("dj-on", !src.hidden);
+      djSw.disabled = !!src.querySelector(".busy");
+    });
+    djSw.onclick = () => document.getElementById("dj-switch")?.click();
+    // Radar : « plus comme ça » / « changer d'ambiance » (mêmes boutons que le thème Verre).
+    mirror("mood-actions", (src) => ($("bMore").hidden = $("bLess").hidden = src.hidden));
+    $("bMore").onclick = () => document.getElementById("mood-more")?.click();
+    $("bLess").onclick = () => document.getElementById("mood-less")?.click();
     $("wMin").onclick = () => this.a.window("min");
     $("wMax").onclick = () => this.a.window("max");
     $("wClose").onclick = () => this.a.window("close");

@@ -29,7 +29,8 @@ const groundY = x => H - 72 - 22*Math.sin(x*.0042+1.3) - 10*Math.sin(x*.013+.4);
 const cv = opts.canvas, ctx = cv.getContext('2d');
 const slot = opts.slot;
 let DPR = 1, W = 0, H = 0;
-let atlas, layer, lctx, colC, colX;
+let atlas, layer, lctx, colC, colX, ghost, ghostX;
+const GHOST = 3, GHOST_A = .26;                    // image fantôme derrière la pochette : finesse (× la grille) et opacité
 let acc = [157,123,255], accH = 256;
 let playing = true, energy = 1;
 const mouse = {x:-9999, y:-9999};
@@ -54,6 +55,30 @@ let src = null, pendingSrc = null;
 let tr = {phase:null, p:0};
 let rect = {x:0,y:0,w:0,h:0};
 
+/* Tonalité d'une image réduite (1 pixel = 1 glyphe) : le contraste est recalé sur l'image elle-même
+   (une pochette sombre ou délavée reste lisible) et les blancs sont retenus pour garder leur détail.
+   Renvoie la densité de glyphe par cellule ; `p` reçoit la couleur plaquée sur les glyphes. */
+function tone(p, n){
+  const raw = new Float32Array(n), hist = new Uint32Array(64);
+  for (let i=0;i<n;i++){ const l = (.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2])/255; raw[i] = l; hist[Math.min(63,(l*64)|0)]++; }
+  let lo = 0, hi = 63, c = 0;
+  for (c = 0; lo < 63 && (c += hist[lo]) < n*.03; lo++);
+  for (c = 0; hi > 0 && (c += hist[hi]) < n*.03; hi--);
+  lo = Math.min(lo/64, .3)*.85; hi = Math.max((hi+1)/64, lo+.3); hi += (1-hi)*.2;   // recalage doux, jamais brutal
+  const lum = new Float32Array(n);
+  for (let i=0;i<n;i++){
+    const r=p[i*4], g=p[i*4+1], b=p[i*4+2];
+    let l = Math.min(1, Math.max(0, (raw[i]-lo)/(hi-lo)));
+    l = Math.pow(l, .8);                          // remonte un peu les ombres
+    if (l > .62) l = .62 + (l-.62)*.72;           // épaule : les hautes lumières ne saturent plus en bloc
+    lum[i] = l;
+    // couleur vive mais plafonnée : un blanc reste clair sans éblouir, la teinte d'origine est gardée
+    const k = 1.16, f = 10, m = Math.max(r,g,b)*k+f, q = m > 226 ? 226/m : 1;
+    p[i*4]=(r*k+f)*q; p[i*4+1]=(g*k+f)*q; p[i*4+2]=(b*k+f)*q;
+  }
+  return lum;
+}
+
 function buildGrid(image){
   const cols = Math.max(8, Math.floor(rect.w/CW)), rows = Math.max(8, Math.floor(rect.h/CH));
   if (!colC){ colC = document.createElement('canvas'); colX = colC.getContext('2d', {willReadFrequently:true}); }
@@ -64,21 +89,21 @@ function buildGrid(image){
   colX.imageSmoothingQuality = 'high';
   colX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
   const d = colX.getImageData(0,0,cols,rows), p = d.data, n = cols*rows;
-  const lum = new Float32Array(n), noise = new Float32Array(n);
+  const noise = new Float32Array(n);
   let hr=0,hg=0,hb=0,hw=0;
   for (let i=0;i<n;i++){
     const r=p[i*4], g=p[i*4+1], b=p[i*4+2];
     const mx=Math.max(r,g,b), mn=Math.min(r,g,b);
-    let l = (.299*r+.587*g+.114*b)/255;
-    l = Math.pow(l, .68);                         // remonte un peu les ombres
-    lum[i] = l; noise[i] = (hash(i,7)%1000)/1000;
+    noise[i] = (hash(i,7)%1000)/1000;
     const sat = mx ? (mx-mn)/mx : 0, wgt = sat*sat*(mx/255);
     hr+=r*wgt; hg+=g*wgt; hb+=b*wgt; hw+=wgt;
-    // couleur éclaircie : le glyphe porte la densité, la couleur reste vive
-    const k = 1.35, f = 22;
-    p[i*4]=Math.min(255,r*k+f); p[i*4+1]=Math.min(255,g*k+f); p[i*4+2]=Math.min(255,b*k+f);
   }
+  const lum = tone(p, n);
   colX.putImageData(d,0,0);
+  // image fantôme : la vraie pochette, très atténuée, glissée derrière les glyphes (on la reconnaît mieux)
+  if (!ghost){ ghost = document.createElement('canvas'); ghostX = ghost.getContext('2d'); }
+  ghost.width = cols*GHOST; ghost.height = rows*GHOST; ghostX.imageSmoothingQuality = 'high';
+  ghostX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, ghost.width, ghost.height);
   // palette 8×8 de la pochette → teinte du fond vivant (fondu progressif vers palT)
   if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
              palT = document.createElement('canvas'); palT.width = palT.height = 8; palTX = palT.getContext('2d'); }
@@ -364,6 +389,11 @@ function frame(now){
     }
 
     const dw = cols*CW, dh = rows*CH, ox = rect.x + (rect.w-dw)/2, oy = rect.y + (rect.h-dh)/2;
+    // image fantôme (suit l'apparition / la désagrégation)
+    if (ghost){
+      const gv = ph === 'in' ? Math.max(0, p*1.6-.6) : ph === 'out' ? Math.max(0, 1-p*2.2) : 1;
+      if (gv > 0){ ctx.globalAlpha = GHOST_A*gv; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(ghost, ox, oy, dw, dh); ctx.globalAlpha = 1; }
+    }
     // halo
     ctx.globalCompositeOperation = 'lighter';
     if (!halo){ halo = document.createElement('canvas'); haloX = halo.getContext('2d'); }
@@ -374,8 +404,8 @@ function frame(now){
       haloX.filter = 'blur(1.4px)'; haloX.drawImage(layer, 4, 4, hw-8, hh-8); haloX.filter = 'none';   // flou sur une image minuscule : négligeable
     }
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.globalAlpha = Math.min(1, .8 + .2*kick);
-    { const sx = dw/(halo.width-8), sy = dh/(halo.height-8); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); }
+    ctx.globalAlpha = Math.min(1, .62 + .3*kick);
+    { const sx = dw/(halo.width-8), sy = dh/(halo.height-8); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); }
     ctx.globalAlpha = 1;
     if (glitchT > 0){
       // décrochage : bandes décalées + images fantômes
@@ -427,13 +457,18 @@ const api = {
     sx.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
     const d = sx.getImageData(0,0,cols,rows), p = d.data, aw = atlas.cw, ah = atlas.ch, RN = RAMP.length;
     tc.width = cols*aw; tc.height = rows*ah;
+    const lum = tone(p, cols*rows);
     for (let i=0;i<cols*rows;i++){
-      const r=p[i*4], g=p[i*4+1], b=p[i*4+2], l = Math.pow((.299*r+.587*g+.114*b)/255, .68), gi = (l*(RN-.01))|0;
+      const gi = (lum[i]*(RN-.01))|0;
       if (gi > 0) tx.drawImage(atlas, gi*aw, 0, aw, ah, (i%cols)*aw, ((i/cols)|0)*ah, aw, ah);
-      p[i*4]=Math.min(255,r*1.35+22); p[i*4+1]=Math.min(255,g*1.35+22); p[i*4+2]=Math.min(255,b*1.35+22);
     }
     sx.putImageData(d,0,0);
     tx.globalCompositeOperation = 'source-in'; tx.imageSmoothingEnabled = false; tx.drawImage(sc, 0, 0, tc.width, tc.height);
+    // la vraie image dessous : très présente sur une petite vignette (sinon illisible), discrète sur une grande
+    tx.globalCompositeOperation = 'destination-over'; tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high';
+    tx.globalAlpha = Math.max(.34, Math.min(.78, .9 - cols*.014));
+    tx.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, tc.width, tc.height);
+    tx.globalAlpha = 1; tx.globalCompositeOperation = 'source-over';
     return tc;
   },
   setBackground(m){ bgMode = m ? 1 : 0; },   // 1 = fond vivant · 0 = noir pur

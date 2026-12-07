@@ -101,6 +101,34 @@ input::placeholder{color:var(--dim)}
 .artist{margin-top:4px;color:var(--dim);font-size:14px}
 .stat{margin-top:12px;font-size:11px;color:var(--dim);line-height:1.7;display:inline-block;background:rgba(5,3,8,.62);box-shadow:0 0 12px 9px rgba(5,3,8,.62)}
 .stat b{font-weight:400;color:var(--acc)}
+/* actions sous le titre : DJ (« choisis pour moi ») et Radar */
+.acts{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
+.root.nolyrics .acts{justify-content:center}
+.act{height:24px;padding:0 8px;font-size:11px;color:var(--acc);background:rgba(5,3,8,.7);border:1px dashed rgba(var(--acc-rgb),.55);text-shadow:none;white-space:nowrap}
+.act:hover{color:#000;background:var(--acc);border-style:solid}
+.act:disabled{opacity:.5;cursor:default;color:var(--acc);background:rgba(5,3,8,.7);border-style:dashed}
+/* carte du DJ Spotify */
+.dj{display:flex;align-items:center;gap:10px;width:100%;margin-bottom:8px;padding:7px 8px;text-align:left;color:var(--fg);
+  border:1px dashed rgba(var(--acc-rgb),.5);background:rgba(var(--acc-rgb),.06)}
+.dj:hover{background:rgba(var(--acc-rgb),.16);border-style:solid}
+.dj .eq{display:flex;gap:1px;width:40px;justify-content:center;color:var(--acc);font-weight:700;font-size:17px;line-height:1;text-shadow:0 0 8px rgba(var(--acc-rgb),.8)}
+.dj .eq i{font-style:normal;transform-origin:50% 60%;transform:scaleY(.45)}
+.dj .eq i:nth-child(2),.dj .eq i:nth-child(4){transform:scaleY(.75)}
+.dj .eq i:nth-child(3){transform:scaleY(1.1)}
+.dj .qt{flex:1;min-width:0}
+.dj .t{display:block;font-weight:700;letter-spacing:.12em}
+.dj .a{display:block;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj .go{font-size:10px;color:var(--acc);white-space:nowrap}
+.dj .go::before{content:"[lancer]"}
+.root.dj-on .dj{border-style:solid;border-color:var(--acc);box-shadow:0 0 14px rgba(var(--acc-rgb),.3)}
+.root.dj-on .dj .go::before{content:"[en cours]"}
+.root.dj-on .dj .eq i{animation:djeq .9s ease-in-out infinite alternate}
+.root.dj-on .dj .eq i:nth-child(2){animation-delay:-.35s}
+.root.dj-on .dj .eq i:nth-child(3){animation-delay:-.6s}
+.root.dj-on .dj .eq i:nth-child(4){animation-delay:-.15s}
+.root.dj-on .dj .eq i:nth-child(5){animation-delay:-.5s}
+@keyframes djeq{from{transform:scaleY(.3)}to{transform:scaleY(1.15)}}
+.panel > .dj{max-width:420px;margin:14px 0 4px}
 .lnk{cursor:pointer} .lnk:hover{text-decoration:underline;color:#fff}
 .title.gl{animation:rgb .35s steps(2) 1}
 @keyframes rgb{0%,100%{text-shadow:0 0 12px rgba(var(--acc-rgb),.7)}
