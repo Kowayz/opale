@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Opale — thème ASCII</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#050308;
+  --acc:#9d7bff;            /* recalculé depuis la pochette */
+  --acc-rgb:157,123,255;
+  --hot:#ff3b6b;
+  --fg:#e9e4f5;
+  --dim:rgba(233,228,245,.46);
+  --faint:rgba(233,228,245,.16);
+  --mono:"JetBrains Mono","Cascadia Mono","Cascadia Code",Consolas,"DejaVu Sans Mono",monospace;
+  --side:340px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:13px;overflow:hidden;
+  -webkit-font-smoothing:antialiased;user-select:none;cursor:crosshair}
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block}
+.crt{position:fixed;inset:0;pointer-events:none;z-index:50;
+  background:
+    repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0 2px,rgba(0,0,0,.16) 2px 3px),
+    radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(0,0,0,.72) 100%)}
+.app{position:relative;z-index:10;height:100%;display:grid;grid-template-rows:46px 1fr 92px}
+.glow{text-shadow:0 0 12px rgba(var(--acc-rgb),.75),0 0 2px rgba(var(--acc-rgb),.9)}
+.acc{color:var(--acc)} .dim{color:var(--dim)} .hot{color:var(--hot)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input{font:inherit;color:var(--fg);background:none;border:0;outline:0;caret-color:var(--acc);min-width:0}
+input::placeholder{color:var(--dim)}
+::-webkit-scrollbar{width:8px} ::-webkit-scrollbar-thumb{background:rgba(var(--acc-rgb),.35)} ::-webkit-scrollbar-track{background:transparent}
+.th{display:block;flex:none;filter:drop-shadow(0 0 5px rgba(var(--acc-rgb),.35))}
+.th.round{border-radius:50%}
+
+/* ── barre de titre ── */
+.bar{display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px dashed var(--faint);
+  background:linear-gradient(rgba(5,3,8,.88),rgba(5,3,8,.5))}
+.logo{--k:0;display:flex;align-items:center;gap:11px;cursor:pointer;margin-left:2px}
+/* emblème : anneau gradué irisé qui tourne, comète blanche, symbole lecture/pause qui bat sur le temps */
+.em{position:relative;width:28px;height:28px;flex:none;filter:drop-shadow(0 0 calc(4px + 5px*var(--k)) rgba(var(--acc-rgb),.85))}
+.em i{position:absolute;inset:0;border-radius:50%}
+.em .ring{background:conic-gradient(var(--acc),var(--acc2),#fff,var(--acc3),var(--acc),var(--acc2),var(--acc3),var(--acc));
+  -webkit-mask:radial-gradient(circle,transparent 9.6px,#000 10.2px,#000 13.2px,transparent 13.8px),repeating-conic-gradient(#000 0 9deg,transparent 9deg 15deg);
+  -webkit-mask-composite:source-in;mask:radial-gradient(circle,transparent 9.6px,#000 10.2px,#000 13.2px,transparent 13.8px),repeating-conic-gradient(#000 0 9deg,transparent 9deg 15deg);
+  mask-composite:intersect;animation:spin 16s linear infinite}
+.em .arc{background:conic-gradient(from 0deg,transparent 0 250deg,rgba(255,255,255,.2) 290deg,#fff 356deg,transparent 360deg);
+  -webkit-mask:radial-gradient(circle,transparent 7.2px,#000 7.7px,#000 8.6px,transparent 9.1px);mask:radial-gradient(circle,transparent 7.2px,#000 7.7px,#000 8.6px,transparent 9.1px);
+  animation:spin 2.6s linear infinite}
+body.paused .em .arc,body.paused .em .ring{animation-play-state:paused}
+.em svg{position:absolute;inset:0;width:100%;height:100%;transform:scale(calc(.74 + .2*var(--k)))}
+.em .pl{fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round;transition:opacity .2s,transform .25s;transform-origin:12px 12px}
+.em .pa{fill:#fff;opacity:0;transition:opacity .2s,transform .25s;transform-origin:12px 12px;transform:scale(.4)}
+body.paused .em .pl{opacity:0;transform:scale(.4)} body.paused .em .pa{opacity:1;transform:none}
+/* mot : net, large, reflets d'opale qui glissent ; se déchiffre à chaque changement de titre */
+.wm{font-size:18px;font-weight:800;letter-spacing:.36em;margin-right:-.36em;white-space:nowrap;width:4.86em;
+  background:linear-gradient(100deg,#fff 0%,var(--acc) 22%,var(--acc2) 40%,#fff 50%,var(--acc3) 62%,var(--acc) 80%,#fff 100%);background-size:260% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;animation:irid 8s linear infinite;
+  filter:drop-shadow(0 0 calc(5px + 4px*var(--k)) rgba(var(--acc-rgb),.7))}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes irid{to{background-position:-260% 0}}
+.wm.gl{animation:irid 8s linear infinite,wgl .34s steps(2) 1}
+@keyframes wgl{30%{filter:drop-shadow(-3px 0 #ff2350) drop-shadow(3px 0 #22e6ff);transform:translateX(2px)}
+  60%{filter:drop-shadow(3px 0 #ff2350) drop-shadow(-3px 0 #22e6ff);transform:translateX(-2px)}}
+.wcur{width:8px;height:17px;background:var(--acc);box-shadow:0 0 8px var(--acc);animation:blink 1.1s steps(1) infinite;margin-left:-2px}
+body.paused .wcur{animation:none;opacity:.35}
+.lst{font-size:10px;letter-spacing:.14em;color:var(--dim);white-space:nowrap;min-width:10ch;margin-left:2px}
+.nav{width:30px;height:24px;color:var(--dim);border:1px solid transparent}
+.nav:hover{color:var(--fg);border-color:var(--faint)}
+.nav.off{opacity:.25;pointer-events:none}
+.search{flex:0 1 420px;margin:0 auto;display:flex;gap:8px;align-items:center;padding:4px 10px;
+  border:1px solid var(--faint);color:var(--dim);background:rgba(5,3,8,.5)}
+.search:hover,.search:focus-within{border-color:rgba(var(--acc-rgb),.7);color:var(--fg);box-shadow:0 0 14px rgba(var(--acc-rgb),.25)}
+.search input{flex:1}
+.search kbd{font:inherit;font-size:11px;color:var(--dim)}
+@keyframes blink{50%{opacity:0}}
+.win{display:flex;gap:2px;color:var(--dim)}
+.win button{width:30px;height:24px}
+.win button:hover{color:var(--fg);background:rgba(var(--acc-rgb),.18)}
+.win button:last-child:hover{background:var(--hot);color:#000}
+
+/* ── zone centrale / vues ── */
+.main{position:relative;min-height:0;overflow:hidden}
+.view{position:absolute;top:0;left:0;bottom:0;right:0;padding:26px 34px 8px;display:none;min-height:0;transition:right .35s cubic-bezier(.22,.8,.2,1)}
+body.q .view{right:var(--side)}
+body[data-view=play] .v-play{display:grid;grid-template-columns:minmax(340px,44%) 1fr;gap:28px}
+body[data-view=coll] .v-coll,body[data-view=search] .v-search{display:block;overflow-y:auto;padding-top:20px}
+.left{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0;gap:18px}
+.frame{position:relative;width:min(100%,48vh,460px);aspect-ratio:1}
+.frame::before{content:"";position:absolute;inset:-9px;pointer-events:none;
+  background:
+    linear-gradient(var(--acc),var(--acc)) 0 0/14px 1px,linear-gradient(var(--acc),var(--acc)) 0 0/1px 14px,
+    linear-gradient(var(--acc),var(--acc)) 100% 0/14px 1px,linear-gradient(var(--acc),var(--acc)) 100% 0/1px 14px,
+    linear-gradient(var(--acc),var(--acc)) 0 100%/14px 1px,linear-gradient(var(--acc),var(--acc)) 0 100%/1px 14px,
+    linear-gradient(var(--acc),var(--acc)) 100% 100%/14px 1px,linear-gradient(var(--acc),var(--acc)) 100% 100%/1px 14px;
+  background-repeat:no-repeat;opacity:.8}
+.tag{position:absolute;font-size:10px;letter-spacing:.08em;color:var(--dim);white-space:nowrap}
+.tag.tl{top:-24px;left:-8px} .tag.br{bottom:-24px;right:-8px}
+.meta{width:min(100%,48vh,460px);margin-top:10px;text-shadow:0 0 8px #050308,0 0 3px #050308}
+.title{font-size:25px;font-weight:700;letter-spacing:.02em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.artist{margin-top:4px;color:var(--dim);font-size:14px}
+.stat{margin-top:12px;font-size:11px;color:var(--dim);line-height:1.7}
+.stat b{font-weight:400;color:var(--acc)}
+.lnk{cursor:pointer} .lnk:hover{text-decoration:underline;color:#fff}
+.title.gl{animation:rgb .35s steps(2) 1}
+@keyframes rgb{0%,100%{text-shadow:0 0 12px rgba(var(--acc-rgb),.7)}
+  30%{text-shadow:-3px 0 #ff2350,3px 0 #22e6ff;transform:translateX(2px)}
+  60%{text-shadow:3px 0 #ff2350,-3px 0 #22e6ff;transform:translateX(-2px)}}
+
+/* ── paroles ── */
+.lyrics{position:relative;min-height:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(transparent,#000 18%,#000 78%,transparent);
+          mask-image:linear-gradient(transparent,#000 18%,#000 78%,transparent)}
+.lyr-in{position:absolute;left:0;right:0;top:0;transition:transform .7s cubic-bezier(.22,.8,.2,1);will-change:transform}
+.ln{padding:9px 0 9px 30px;text-shadow:0 0 10px #050308,0 0 4px #050308;font-size:22px;font-weight:700;line-height:1.3;color:rgba(233,228,245,.3);
+  position:relative;cursor:pointer;transition:color .45s,opacity .45s,transform .45s;transform-origin:left center;transform:scale(.94)}
+.ln:hover{color:rgba(233,228,245,.6)}
+.ln.past{color:rgba(233,228,245,.16)}
+@property --p{syntax:'<percentage>';inherits:false;initial-value:-8%}
+.ln.on{color:#fff;transform:scale(1);text-shadow:none;filter:drop-shadow(0 0 2px #050308) drop-shadow(0 0 9px rgba(var(--acc-rgb),.75))}
+.ln.on .kx{background:linear-gradient(90deg,#fff var(--p),rgba(233,228,245,.4) calc(var(--p) + 8%));-webkit-background-clip:text;background-clip:text;color:transparent;transition:--p .12s linear}
+.ln.on::before{content:">";position:absolute;left:0;color:var(--acc);animation:blink 1.1s steps(1) infinite}
+.ln.gap{font-size:15px;letter-spacing:.5em}
+/* pas de paroles : pochette seule, centrée, plus grande */
+body.nolyrics[data-view=play] .v-play{grid-template-columns:1fr}
+body.nolyrics .lyrics{display:none}
+body.nolyrics .frame,body.nolyrics .meta{width:min(100%,56vh,600px)}
+body.nolyrics .meta{text-align:center}
+body.nolyrics .title{font-size:28px}
+
+/* ── panneaux : album / playlist / recherche ── */
+.panel{max-width:1000px;margin:0 auto 20px;padding:22px 26px 14px;background:rgba(5,3,8,.84);border:1px dashed rgba(var(--acc-rgb),.35)}
+.ch{display:flex;gap:26px;align-items:flex-end;margin-bottom:22px}
+.kind{font-size:11px;letter-spacing:.2em;color:var(--acc)}
+.ch h1{font-size:34px;line-height:1.15;margin:6px 0 8px;letter-spacing:.01em}
+.sub{color:var(--dim)}
+.acts{display:flex;gap:8px;margin-top:16px}
+.btn{height:30px;padding:0 14px;border:1px solid var(--faint);color:var(--fg)}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn.pri{background:var(--acc);color:#000;font-weight:700;border-color:var(--acc);box-shadow:0 0 18px rgba(var(--acc-rgb),.5)}
+.btn.pri:hover{background:#fff;border-color:#fff;color:#000}
+.rh,.row{display:grid;grid-template-columns:44px 1fr auto 60px;gap:12px;align-items:center;padding:0 10px}
+.rh{height:26px;font-size:11px;letter-spacing:.14em;color:var(--dim);border-bottom:1px dashed var(--faint);margin-bottom:4px}
+.row{min-height:36px;cursor:pointer}
+.row:hover{background:rgba(var(--acc-rgb),.13)}
+.row .n{color:var(--dim)}
+.row:hover .n::before{content:"|>";color:var(--fg)} .row:hover .n span{display:none}
+.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t small{display:block;font-size:11px;color:var(--dim)}
+.row .d,.rh .d{text-align:right;color:var(--dim)}
+.row .lt{font-size:10px;color:var(--dim);border:1px solid var(--faint);padding:0 5px}
+.row.cur .t{color:var(--acc);text-shadow:0 0 10px rgba(var(--acc-rgb),.6)}
+.row.cur .n span{display:none}
+.row.cur .n::before{content:"▂▅▇";color:var(--acc);animation:eq .9s steps(1) infinite}
+@keyframes eq{0%{content:"▂▅▇"}25%{content:"▅▇▃"}50%{content:"▇▃▅"}75%{content:"▃▆▂"}}
+body.paused .row.cur .n::before{animation:none;content:"▂▂▂"}
+.foot{margin-top:14px;font-size:11px;color:var(--dim)}
+h4{font-size:11px;font-weight:400;letter-spacing:.2em;color:var(--acc);margin:22px 0 10px}
+.sq{color:var(--dim);margin-bottom:16px}
+.sq b{color:var(--fg);font-weight:400}
+.sgrid{display:grid;grid-template-columns:300px 1fr;gap:22px}
+.best{padding:16px;border:1px solid var(--faint);cursor:pointer;position:relative;min-height:230px}
+.best:hover{border-color:var(--acc);background:rgba(var(--acc-rgb),.08)}
+.best .bt{font-size:22px;font-weight:700;margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.best .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.best .go{margin-top:14px}
+.cards{display:flex;gap:16px;flex-wrap:wrap}
+.card{width:150px;padding:10px;border:1px solid transparent;cursor:pointer}
+.card:hover{border-color:var(--faint);background:rgba(var(--acc-rgb),.1)}
+.card .ct{margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cs{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.art{text-align:center} .card.art .th{margin:0 auto}
+.none{padding:30px 0;color:var(--dim);line-height:1.8}
+
+/* ── panneau latéral ── */
+.side{position:absolute;top:0;right:0;bottom:0;width:var(--side);padding:16px 14px 10px;z-index:20;display:flex;flex-direction:column;
+  background:rgba(5,3,8,.9);border-left:1px dashed rgba(var(--acc-rgb),.45);
+  transform:translateX(100%);transition:transform .35s cubic-bezier(.22,.8,.2,1)}
+body.q .side{transform:none}
+.tabs{display:flex;gap:4px;margin-bottom:12px}
+.tab{flex:1;height:28px;color:var(--dim);border:1px solid var(--faint);letter-spacing:.08em}
+.tab.on{color:#000;background:var(--acc);border-color:var(--acc);font-weight:700}
+.pane{display:none;flex:1;min-height:0;overflow-y:auto}
+.pane.on{display:block}
+.sh{font-size:10px;letter-spacing:.2em;color:var(--acc);margin:10px 6px 6px}
+.qi{display:flex;gap:10px;align-items:center;padding:5px 6px;cursor:pointer}
+.qi:hover{background:rgba(var(--acc-rgb),.14)}
+.qt{flex:1;min-width:0}
+.qt .t,.qt .a{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qt .a{font-size:11px;color:var(--dim)}
+.qi .d{color:var(--dim);font-size:11px}
+.qi .sg{font-size:10px;color:var(--acc);border:1px dashed rgba(var(--acc-rgb),.6);padding:0 4px}
+.qi.cur .t{color:var(--acc)}
+.filter{display:flex;gap:8px;padding:5px 8px;border:1px solid var(--faint);margin-bottom:8px;color:var(--acc)}
+.filter:focus-within{border-color:rgba(var(--acc-rgb),.7)}
+.filter input{flex:1}
+.hint{font-size:10px;color:var(--dim);line-height:1.6;padding:8px 6px 0;border-top:1px dashed var(--faint)}
+
+/* ── dock ── */
+.dock{padding:8px 34px 14px;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto auto;gap:6px 20px;align-items:center;
+  background:linear-gradient(transparent,rgba(5,3,8,.82) 45%)}
+.prog{grid-column:1/-1;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--dim)}
+.track{flex:1;white-space:nowrap;overflow:hidden;cursor:pointer;line-height:18px;height:18px}
+.track .f{color:var(--acc);text-shadow:0 0 8px rgba(var(--acc-rgb),.9)}
+.track .h{color:#fff;text-shadow:0 0 10px #fff}
+.track .r{color:var(--faint)}
+.log{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.log:hover{color:var(--fg)}
+.log .ok{color:var(--acc)}
+.ctl{display:flex;align-items:flex-start;gap:6px}
+.cb{position:relative;height:30px;padding:0 10px;color:var(--dim);letter-spacing:.04em;border:1px solid transparent}
+.cb:hover{color:var(--fg);border-color:var(--faint)}
+.cb.play{color:#000;background:var(--acc);font-weight:700;padding:0 16px;box-shadow:0 0 18px rgba(var(--acc-rgb),.55)}
+.cb.play:hover{color:#000;background:#fff}
+.cb.tg.on{color:var(--acc)}
+.cb.tg::after{content:"";position:absolute;left:50%;bottom:-7px;width:3px;height:3px;margin-left:-1.5px;background:var(--acc);
+  box-shadow:0 0 6px var(--acc);opacity:0;transition:opacity .2s}
+.cb.tg.on::after{opacity:1}
+.right{justify-self:end;display:flex;gap:6px;align-items:flex-start;font-size:12px;color:var(--dim)}
+.vol{height:30px;display:flex;align-items:center;gap:6px;margin-right:6px}
+.vol i{font-style:normal;cursor:pointer;color:var(--faint)}
+.vol i.on{color:var(--acc);text-shadow:0 0 6px rgba(var(--acc-rgb),.8)}
+.drop{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:rgba(5,3,8,.8);
+  color:var(--acc);font-size:16px;border:1px dashed var(--acc)}
+body.drag .drop{display:flex}
+</style>
+</head>
+<body data-view="play">
+<canvas id="scene"></canvas>
+
+<div class="app">
+  <header class="bar">
+    <div class="logo" id="logo" title="Opale — retour au lecteur">
+      <span class="em">
+        <i class="ring"></i><i class="arc"></i>
+        <svg viewBox="0 0 24 24">
+          <path class="pl" d="M9.6 7.6v8.8l7-4.4z"/>
+          <g class="pa"><rect x="8.3" y="7.4" width="2.6" height="9.2" rx="1.1"/><rect x="13.1" y="7.4" width="2.6" height="9.2" rx="1.1"/></g>
+        </svg>
+      </span>
+      <span class="wm" id="wm">OPALE</span><span class="wcur"></span>
+      <span class="lst" id="lst">// lecture</span>
+    </div>
+    <button class="nav off" id="bBack" title="Page précédente">&lt;-</button>
+    <label class="search"><span class="acc">&gt;</span><input id="sq" placeholder="rechercher un titre, un album, un artiste" spellcheck="false" autocomplete="off"><kbd>ctrl+k</kbd></label>
+    <div class="win"><button>_</button><button>□</button><button>×</button></div>
+  </header>
+
+  <main class="main">
+    <div class="view v-play">
+      <section class="left">
+        <div class="frame" id="slot">
+          <span class="tag tl" id="tagTL">cover.asc</span>
+          <span class="tag br" id="tagBR"></span>
+        </div>
+        <div class="meta">
+          <div class="title glow" id="title"></div>
+          <div class="artist" id="artist"></div>
+          <div class="stat" id="stat"></div>
+        </div>
+      </section>
+      <section class="lyrics" id="lyrics"><div class="lyr-in" id="lyrIn"></div></section>
+    </div>
+    <div class="view v-coll" id="vColl"></div>
+    <div class="view v-search" id="vSearch"></div>
+
+    <aside class="side">
+      <div class="tabs"><button class="tab on" data-tab="pQueue">à suivre</button><button class="tab" data-tab="pPl">playlists</button></div>
+      <div class="pane on" id="pQueue"></div>
+      <div class="pane" id="pPl">
+        <label class="filter">&gt;<input id="plq" placeholder="filtrer les playlists" spellcheck="false" autocomplete="off"></label>
+        <div id="pllist"></div>
+      </div>
+      <div class="hint">astuce : glisse une image dans la fenêtre pour tester le rendu avec une vraie pochette.</div>
+    </aside>
+  </main>
+
+  <footer class="dock">
+    <div class="prog">
+      <span id="tcur">0:00</span>
+      <div class="track" id="track"></div>
+      <span id="tdur">0:00</span>
+    </div>
+    <div class="log" id="log" title="Ouvrir le lecteur"></div>
+    <div class="ctl">
+      <button class="cb tg on" id="bShuf" title="Aléatoire intelligent">shuf</button>
+      <button class="cb" id="bPrev" title="Précédent (ou retour au début après 3 s)">|&lt;&lt;</button>
+      <button class="cb play" id="bPlay" title="Lecture / pause">||</button>
+      <button class="cb" id="bNext" title="Suivant">&gt;&gt;|</button>
+      <button class="cb tg on" id="bLyr" title="Paroles">lyr</button>
+    </div>
+    <div class="right">
+      <div class="vol" id="vol" title="Volume"></div>
+      <button class="cb tg on" id="bBg" title="Fond vivant / noir pur">fond</button>
+      <button class="cb tg" id="bQueue" title="Panneau latéral">file</button>
+    </div>
+  </footer>
+</div>
+<div class="crt"></div>
+<div class="drop">[ dépose la pochette ici ]</div>
+
+<script>
+/* ════════════════════════════════════════════════════════════════
+   OPALE — thème ASCII
+   Moteur de rendu : window.OpaleAscii
+     .setCover(source)   image / canvas / URL → pochette en glyphes
+     .setPlaying(bool)   anime ou calme la scène
+     .glitch()           décroche RGB ponctuel
+   ════════════════════════════════════════════════════════════════ */
+(() => {
+const RAMP = " .·:;-=+*x%#&$@";                 // densité croissante
+const SCR  = "01$#@%&/\\?<>[]{}=+*WM8";          // glyphes de brouillage / pluie
+const GLY  = RAMP + SCR;
+const CW = 5, CH = 7;                            // cellule pochette (px CSS)
+const BW = 11, BH = 15;                          // cellule du fond
+let bgMode = 1;                                  // 1 = fond vivant, 0 = noir pur
+const GW = 6, GH = 9, GSTRIP = 234;              // cellule et hauteur de la prairie
+const GG = "|()/\\'`,\".:;%#*o";                  // brins : | ( ) / \  pointes : ' ` , "  sol : . : ; % #  fleurs : * o
+let atlasG, grL, grX, tmpC, tmpX;
+let bpm = 110, beatPh = 0, kick = 0, bar = 0; const rings = [];   // pulsation
+let tiltX = 0, tiltY = 0, glyphN = 0, fpsA = 30, statT = 0;
+const flies = [], flowers = [], front = [];
+const FF = getComputedStyle(document.body).fontFamily;
+const logoEl = document.getElementById('logo');
+let frameNo = 0, doBg = true, doGr = true, doCv = true, forceCv = true, nBg = 0, nGr = 0, nCv = 0, halo, haloX;   // calques recalculés à cadence réduite
+const groundY = x => H - 72 - 22*Math.sin(x*.0042+1.3) - 10*Math.sin(x*.013+.4);
+const cv = document.getElementById('scene'), ctx = cv.getContext('2d');
+const slot = document.getElementById('slot');
+let DPR = 1, W = 0, H = 0;
+let atlas, layer, lctx, colC, colX;
+let acc = [157,123,255], accH = 256;
+let playing = true, energy = 1;
+const mouse = {x:-9999, y:-9999};
+const hash = (a,b) => { let h = (a*374761393 + b*668265263) >>> 0; h = (h ^ (h>>>13)) * 1274126177 >>> 0; return (h ^ (h>>>16)) >>> 0; };
+
+/* ── atlas de glyphes (blanc sur transparent) ── */
+function mkAtlas(cw, ch, px, wgt, chars = GLY){
+  const w = Math.round(cw*DPR), h = Math.round(ch*DPR);
+  const c = document.createElement('canvas'); c.width = w*chars.length; c.height = h;
+  const a = c.getContext('2d');
+  a.fillStyle = '#fff'; a.textAlign = 'center'; a.textBaseline = 'middle';
+  a.font = `${wgt} ${Math.round(px*DPR)}px ${FF}`;
+  for (let i=0;i<chars.length;i++) a.fillText(chars[i], i*w + w/2, h/2 + .5);
+  c.cw = w; c.ch = h; return c;
+}
+let atlasB, bgL, bgX, pal, palX, palT, palTX;
+function buildAtlas(){ atlas = mkAtlas(CW, CH, 7.6, 700); atlasB = mkAtlas(BW, BH, 13, 400); atlasG = mkAtlas(GW, GH, 10.5, 700, GG); }
+
+/* ── grille de la pochette ── */
+let grid = null;      // {cols,rows,lum,noise,rgb,x,y,w,h}
+let src = null, pendingSrc = null;
+let tr = {phase:null, p:0};
+let rect = {x:0,y:0,w:0,h:0};
+
+function buildGrid(image){
+  const cols = Math.max(8, Math.floor(rect.w/CW)), rows = Math.max(8, Math.floor(rect.h/CH));
+  if (!colC){ colC = document.createElement('canvas'); colX = colC.getContext('2d', {willReadFrequently:true}); }
+  colC.width = cols; colC.height = rows;
+  colX.fillStyle = '#000'; colX.fillRect(0,0,cols,rows);
+  // recadrage carré centré
+  const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height, s = Math.min(iw,ih);
+  colX.imageSmoothingQuality = 'high';
+  colX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
+  const d = colX.getImageData(0,0,cols,rows), p = d.data, n = cols*rows;
+  const lum = new Float32Array(n), noise = new Float32Array(n);
+  let hr=0,hg=0,hb=0,hw=0;
+  for (let i=0;i<n;i++){
+    const r=p[i*4], g=p[i*4+1], b=p[i*4+2];
+    const mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+    let l = (.299*r+.587*g+.114*b)/255;
+    l = Math.pow(l, .68);                         // remonte un peu les ombres
+    lum[i] = l; noise[i] = (hash(i,7)%1000)/1000;
+    const sat = mx ? (mx-mn)/mx : 0, wgt = sat*sat*(mx/255);
+    hr+=r*wgt; hg+=g*wgt; hb+=b*wgt; hw+=wgt;
+    // couleur éclaircie : le glyphe porte la densité, la couleur reste vive
+    const k = 1.35, f = 22;
+    p[i*4]=Math.min(255,r*k+f); p[i*4+1]=Math.min(255,g*k+f); p[i*4+2]=Math.min(255,b*k+f);
+  }
+  colX.putImageData(d,0,0);
+  // palette 8×8 de la pochette → teinte du fond vivant (fondu progressif vers palT)
+  if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
+             palT = document.createElement('canvas'); palT.width = palT.height = 8; palTX = palT.getContext('2d'); }
+  palTX.filter = 'saturate(1.7) brightness(1.25)'; palTX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, 8, 8); palTX.filter = 'none';
+  if (hw > n*0.002) setAccent(hr/hw, hg/hw, hb/hw);
+  layer.width = Math.round(cols*CW*DPR); layer.height = Math.round(rows*CH*DPR);
+  grid = {cols, rows, lum, noise, rgb:p}; forceCv = true;
+}
+
+function setAccent(r,g,b){
+  // garde la teinte, impose saturation/clarté pour rester lisible sur noir
+  const mx=Math.max(r,g,b), mn=Math.min(r,g,b); let h=0; const d=mx-mn||1;
+  if (mx===r) h=((g-b)/d)%6; else if (mx===g) h=(b-r)/d+2; else h=(r-g)/d+4;
+  h = (h*60+360)%360; accH = Math.round(h);
+  const s=.92, l=.68, c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2;
+  const t = h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];
+  acc = t.map(v => Math.round((v+m)*255));
+  const st = document.documentElement.style;
+  st.setProperty('--acc', `rgb(${acc})`); st.setProperty('--acc-rgb', acc.join(','));
+  st.setProperty('--acc2', `hsl(${(h+55)%360} 95% 72%)`); st.setProperty('--acc3', `hsl(${(h+305)%360} 95% 70%)`);   // teintes voisines : reflets d'opale
+}
+
+/* ── particules (désagrégation de l'ancienne pochette) ── */
+const parts = [];
+function shed(){
+  if (!grid || rect.w <= 20) return;
+  const {cols,rows,lum,rgb} = grid;
+  for (let k=0;k<340;k++){
+    const i = hash(k, performance.now()|0) % (cols*rows);
+    if (lum[i] < .18) continue;
+    parts.push({x:rect.x+(i%cols)*CW, y:rect.y+((i/cols)|0)*CH, vx:(Math.random()-.5)*50, vy:-Math.random()*70,
+      g:SCR[(Math.random()*SCR.length)|0], c:`${rgb[i*4]},${rgb[i*4+1]},${rgb[i*4+2]}`, life:1, rate:.35+Math.random()*.5});
+  }
+}
+
+/* ── pluie de glyphes ── */
+let drops = [];
+function buildRain(){
+  drops = [];
+  for (let x=7; x<W; x+=14) if (Math.random()<.34)
+    drops.push({x, y:Math.random()*H, v:40+Math.random()*130, len:4+(Math.random()*14|0), seed:(Math.random()*1e6)|0, hot:Math.random()<.09});
+}
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  if (!layer){ layer = document.createElement('canvas'); lctx = layer.getContext('2d'); }
+  if (!bgL){ bgL = document.createElement('canvas'); bgX = bgL.getContext('2d'); }
+  bgL.width = Math.round(Math.ceil(W/BW)*BW*DPR); bgL.height = Math.round(Math.ceil(H/BH)*BH*DPR);
+  if (!grL){ grL = document.createElement('canvas'); grX = grL.getContext('2d'); tmpC = document.createElement('canvas'); tmpX = tmpC.getContext('2d'); }
+  grL.width = Math.round(Math.ceil(W/GW)*GW*DPR) + 40; grL.height = Math.round(Math.ceil(GSTRIP/GH)*GH*DPR);
+  tmpC.width = cv.width; tmpC.height = cv.height;
+  flies.length = 0;
+  for (let i=0;i<Math.round(W/46);i++) flies.push({x:Math.random()*W, d:18+Math.random()*190, ph:Math.random()*9, sp:.5+Math.random()*.9});
+  buildAtlas(); buildRain(); measure(true);
+}
+
+/* ── éclairage : révèle un calque de glyphes dans un halo (pochette, lanterne du curseur) ── */
+function light(L, oy, lx, ly, R, alpha, warm){
+  const x0 = Math.max(0, Math.floor(lx-R)), y0 = Math.max(oy, Math.floor(ly-R));
+  const x1 = Math.min(W, Math.ceil(lx+R)), y1 = Math.min(oy + L.height/DPR, H, Math.ceil(ly+R));
+  const w = x1-x0, h = y1-y0; if (w <= 0 || h <= 0) return;
+  tmpX.setTransform(DPR,0,0,DPR,0,0); tmpX.globalAlpha = 1;
+  tmpX.globalCompositeOperation = 'source-over'; tmpX.clearRect(x0,y0,w,h);
+  tmpX.drawImage(L, x0*DPR, (y0-oy)*DPR, w*DPR, h*DPR, x0, y0, w, h);
+  const g = tmpX.createRadialGradient(lx,ly,0,lx,ly,R); g.addColorStop(0,'rgba(0,0,0,1)'); g.addColorStop(.45,'rgba(0,0,0,.5)'); g.addColorStop(1,'rgba(0,0,0,0)');
+  tmpX.globalCompositeOperation = 'destination-in'; tmpX.fillStyle = g; tmpX.fillRect(x0,y0,w,h);
+  if (warm){ tmpX.globalCompositeOperation = 'source-atop'; tmpX.fillStyle = 'rgba(255,212,150,.62)'; tmpX.fillRect(x0,y0,w,h); }
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = alpha;
+  ctx.drawImage(tmpC, x0*DPR, y0*DPR, w*DPR, h*DPR, x0, y0, w, h);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+
+/* ── prairie de glyphes : brins qui ploient au vent, aux rafales, au curseur et aux ondes du tempo ── */
+function drawGrass(t, cxC, cyC, palRect){
+  const cols = Math.ceil(W/GW), rows = Math.ceil(GSTRIP/GH), top = H - rows*GH, aw = atlasG.cw, ah = atlasG.ch;
+  if (!doGr) return top;
+  nGr = 0;
+  grX.setTransform(1,0,0,1,0,0); grX.globalCompositeOperation = 'source-over'; grX.globalAlpha = 1; grX.clearRect(0,0,grL.width,grL.height);
+  const e = .25 + .75*energy; flowers.length = 0;
+  for (let c=0;c<cols;c++){
+    const x = c*GW + GW/2, gy = groundY(x), rb = Math.floor((gy-top)/GH);
+    const h1 = hash(c, 11), clump = .5 + .5*Math.sin(c*.07+2)*Math.sin(c*.023+1);
+    const hb = 2 + (((h1%100)/100) * (3 + 7*clump))|0;
+    let w = (Math.sin(x*.012 - t*1.1)*.6 + Math.sin(x*.031 - t*2.3 + 1.7)*.35) * e;
+    const gu = Math.max(0, Math.sin(x*.004 - t*.55)), gust = gu*gu*gu*gu*e; w += gust*1.4;       // rafale qui traverse
+    let lit = gust*.45 + kick*.14;
+    const dxm = x - mouse.x;
+    if (dxm > -90 && dxm < 90 && mouse.y > gy-180 && mouse.y < gy+70) w += (dxm<0?-1:1)*(1-Math.abs(dxm)/90)*2.4;   // l'herbe s'écarte du curseur
+    const ddx = x-cxC, ddy = gy-cyC, dC = Math.sqrt(ddx*ddx+ddy*ddy);
+    for (let q=0;q<rings.length;q++){ const b = 1-Math.abs(dC-rings[q].r)/70; if (b > 0){ w += (ddx<0?-1:1)*b*rings[q].a*1.7; lit += b*rings[q].a*.7; } }
+    for (let k=0;k<=hb;k++){
+      const row = rb-k; if (row < 0) break;
+      const f = k/hb, Lk = w*(.3+.7*f);
+      let gi = Lk<-1.1 ? 4 : Lk<-.4 ? 1 : Lk>1.1 ? 3 : Lk>.4 ? 2 : 0;
+      if (k === hb) gi = (h1>>8)%5===0 ? 8 : Lk<-.5 ? 6 : Lk>.5 ? 5 : 7;
+      grX.globalAlpha = Math.min(1, .36 + .5*f + lit);
+      grX.drawImage(atlasG, gi*aw, 0, aw, ah, c*aw + Math.round(Lk*f*GW*.9*DPR), row*ah, aw, ah);
+      nGr++;
+    }
+    if ((h1>>12)%19 === 0) flowers.push(c*GW + w*GW*.9, top + (rb-hb-1)*GH, (h1>>4)&1);
+    grX.globalAlpha = .34;                                                                    // sol
+    for (let row=rb+1; row<rows; row++){ const hs = hash(c,row); if (hs%100 < 74-(row-rb)*5){ grX.drawImage(atlasG, (9+hs%5)*aw, 0, aw, ah, c*aw, row*ah, aw, ah); nGr++; } }
+  }
+  grX.globalAlpha = 1; grX.globalCompositeOperation = 'source-in'; grX.imageSmoothingEnabled = true;
+  grX.drawImage(pal, palRect[0]*DPR, (palRect[1]-top)*DPR, palRect[2]*DPR, palRect[3]*DPR);
+  grX.globalCompositeOperation = 'source-atop'; grX.fillStyle = `rgba(${acc},.42)`; grX.fillRect(0,0,grL.width,grL.height);   // garantit une herbe colorée même si la pochette est sombre
+  return top;
+}
+function measure(force){
+  const r = slot.getBoundingClientRect(), was = rect.w;
+  const ch = Math.abs(r.width-rect.w)>1 || Math.abs(r.height-rect.h)>1;
+  rect = {x:r.left, y:r.top, w:r.width, h:r.height};
+  if ((ch||force) && src && rect.w>20) buildGrid(src);
+  if (was <= 20 && rect.w > 20 && src && !tr.phase) tr = {phase:'in', p:.3};   // la pochette repousse quand on revient au lecteur
+}
+
+/* ── boucle ── */
+let last = 0, tick = 0, glitchT = 0, nextGlitch = 6;
+function frame(now){
+  requestAnimationFrame(frame);
+  if (document.hidden || now-last < 31) return;
+  const dt = Math.min(.08, (now-last)/1000); last = now; const t = now/1000; tick = (t*7)|0;
+  energy += ((playing?1:.12)-energy)*Math.min(1,dt*2.5);
+  measure(false);
+  fpsA += (1/dt - fpsA)*.05; frameNo++;
+  doBg = frameNo%3 === 0 || !nBg; doGr = frameNo%2 === 0 || !nGr;
+  if (logoEl) logoEl.style.setProperty('--k', kick.toFixed(2));          // le logo bat sur le temps
+  // pulsation au tempo : coup à chaque temps, onde depuis la pochette à chaque mesure
+  if (playing){ beatPh += dt*bpm/60; if (beatPh >= 1){ beatPh -= 1; kick = 1; if (++bar % 4 === 0) rings.push({r:40, a:1}); } }
+  kick *= Math.exp(-dt*6.5);
+  for (let q=rings.length-1;q>=0;q--){ rings[q].r += 430*dt; rings[q].a -= dt*.5; if (rings[q].a <= 0) rings.splice(q,1); }
+  const vis = rect.w > 20, cxC = vis ? rect.x+rect.w/2 : W/2, cyC = vis ? rect.y+rect.h/2 : H*.42;
+  const lit = mouse.x > -999;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+  ctx.fillStyle = '#050308'; ctx.fillRect(0,0,W,H);
+  const A = acc.join(',');
+
+  /* fond vivant : nappe de couleur + champ de glyphes qui s'écoule, teintés par la pochette */
+  if (pal){ palX.globalAlpha = .07; palX.drawImage(palT,0,0); }
+  const zx = W*.2, zy = H*.2, dxp = Math.sin(t*.07)*zx*.8, dyp = Math.cos(t*.05)*zy*.8;
+  if (bgMode && pal){
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.globalAlpha = .26; ctx.drawImage(pal, -zx+dxp, -zy+dyp, W+2*zx, H+2*zy); ctx.globalAlpha = 1;
+    const bc = Math.ceil(W/BW), brw = Math.ceil(H/BH), aw = atlasB.cw, ah = atlasB.ch, RN = RAMP.length;
+    if (doBg){ nBg = 0;
+    bgX.globalCompositeOperation = 'source-over'; bgX.clearRect(0,0,bgL.width,bgL.height);
+    const ts = t*(.35+.65*energy)*.6 + 40;
+    const bmx = mouse.x/BW, bmy = mouse.y/BH;
+    for (let y=0;y<brw;y++){
+      const sy = Math.sin(y*.11 - ts*.31), cy2 = y*.085;
+      for (let x=0;x<bc;x++){
+        let v = Math.sin(x*.075 + ts*.42 + 1.9*sy) * Math.sin(cy2 + ts*.23 + 1.6*Math.sin(x*.052 - ts*.19)) ;
+        v = .5 + .5*v; v = v*v*v;
+        const ddx = x-bmx, ddy = (y-bmy)*1.36, dd = ddx*ddx+ddy*ddy;
+        if (dd < 49) v += (1-Math.sqrt(dd)/7)*.5;
+        if (rings.length){ const rx = x*BW-cxC, ry = y*BH-cyC, rd = Math.sqrt(rx*rx+ry*ry);
+          for (let q=0;q<rings.length;q++){ const b = 1-Math.abs(rd-rings[q].r)/46; if (b > 0) v += b*rings[q].a*.75; } }
+        let gi = (v*RN)|0; if (gi<=0) continue; if (gi>=RN) gi = RN-1; nBg++;
+        if (hash(y*bc+x, tick)%100 < 2) gi = RN + hash(x,y+tick)%SCR.length;
+        bgX.drawImage(atlasB, gi*aw, 0, aw, ah, x*aw, y*ah, aw, ah);
+      }
+    }
+    bgX.globalCompositeOperation = 'source-in'; bgX.imageSmoothingEnabled = true;
+    bgX.drawImage(pal, (-zx+dxp)*DPR, (-zy+dyp)*DPR, (W+2*zx)*DPR, (H+2*zy)*DPR);
+    }
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .27;
+    ctx.drawImage(bgL, 0, 0, bgL.width/DPR, bgL.height/DPR);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    // la pochette éclaire le champ autour d'elle (plus fort sur le temps) ; le curseur est une lanterne chaude
+    if (vis) light(bgL, 0, cxC, cyC, rect.w*(1.15+.25*kick), .3+.45*kick, false);
+    if (lit) light(bgL, 0, mouse.x, mouse.y, 190, .85, true);
+    // zone calme derrière la pochette pour qu'elle reste nette
+    if (rect.w > 20){
+      const cxm = rect.x+rect.w/2, cym = rect.y+rect.h/2, rr = rect.w*.78;
+      const gm = ctx.createRadialGradient(cxm,cym,rr*.35,cxm,cym,rr); gm.addColorStop(0,'rgba(5,3,8,.86)'); gm.addColorStop(1,'rgba(5,3,8,0)');
+      ctx.fillStyle = gm; ctx.fillRect(cxm-rr,cym-rr,rr*2,rr*2);
+    }
+  }
+
+  /* sol lumineux */
+  const fy = H-4, g = ctx.createLinearGradient(0,H-150,0,H);
+  g.addColorStop(0,`rgba(${A},0)`); g.addColorStop(.75,`rgba(${A},${.16+.1*energy})`); g.addColorStop(1,`rgba(${A},${.3+.14*energy})`);
+  ctx.fillStyle = g; ctx.fillRect(0,H-150,W,150);
+
+  /* pluie */
+  ctx.font = `12px ${FF}`; ctx.textAlign='center'; ctx.textBaseline='top';
+  for (const d of drops){
+    d.y += d.v*dt*(.25+.75*energy);
+    if (d.y - d.len*14 > H){ d.y = -20; d.v = 40+Math.random()*130; d.len = 4+(Math.random()*14|0); d.hot = Math.random()<.09; d.seed = (Math.random()*1e6)|0; }
+    const row0 = Math.floor(d.y/14);
+    for (let k=0;k<d.len;k++){
+      const ry = (row0-k)*14; if (ry<46||ry>H) continue;
+      const ch = SCR[hash(d.seed+row0-k, (t*1.5+d.seed)|0)%SCR.length];
+      const a = (1-k/d.len);
+      if (hash(d.seed, row0-k)%3) continue;          // colonnes clairsemées, comme des gouttes
+      ctx.fillStyle = k===0 ? `rgba(255,255,255,${.75})` : d.hot ? `rgba(255,59,107,${a*.55})` : `rgba(${A},${a*.38})`;
+      ctx.fillText(ch, d.x, ry);
+    }
+  }
+
+  /* prairie + lucioles */
+  if (pal){
+    const gtop = drawGrass(t, cxC, cyC, [-zx+dxp, -zy+dyp, W+2*zx, H+2*zy]);
+    ctx.beginPath(); ctx.moveTo(0,H); for (let x=0;x<=W+12;x+=12) ctx.lineTo(x, groundY(x)+4); ctx.lineTo(W,H); ctx.closePath();
+    ctx.fillStyle = 'rgba(5,3,8,.78)'; ctx.fill();                                   // le sol masque le fond
+    ctx.globalAlpha = .78; ctx.drawImage(grL, 0, gtop, grL.width/DPR, grL.height/DPR); ctx.globalAlpha = 1;
+    if (vis) light(grL, gtop, cxC, Math.max(cyC, H-330), rect.w*(1.5+.3*kick), .5+.5*kick, false);
+    else light(grL, gtop, W/2, H-200, W*.5, .25+.4*kick, false);
+    if (lit){
+      light(grL, gtop, mouse.x, mouse.y, 200, 1, true);
+      const lg = ctx.createRadialGradient(mouse.x,mouse.y,0,mouse.x,mouse.y,170); lg.addColorStop(0,'rgba(255,212,150,.07)'); lg.addColorStop(1,'rgba(255,212,150,0)');
+      ctx.fillStyle = lg; ctx.fillRect(mouse.x-170, mouse.y-170, 340, 340);
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k=0;k<flowers.length;k+=3){                                             // fleurs blanches
+      ctx.globalAlpha = .55 + .35*kick;
+      ctx.drawImage(atlasG, (14+flowers[k+2])*atlasG.cw, 0, atlasG.cw, atlasG.ch, flowers[k], flowers[k+1], GW, GH);
+    }
+    const e2 = .3 + .7*energy;
+    for (const f of flies){                                                          // lucioles
+      f.x += (Math.sin(t*f.sp + f.ph)*16 + 9*e2)*dt; if (f.x > W+20) f.x = -20;
+      const fx = f.x, fyy = groundY(fx) - f.d + Math.sin(t*f.sp*.7 + f.ph*2)*20;
+      const a = (.25 + .75*Math.max(0, Math.sin(t*f.sp*1.7 + f.ph))) * (.6+.4*e2) + kick*.2;
+      ctx.globalAlpha = Math.min(1,a)*.1; ctx.fillStyle = `rgb(${A})`; ctx.beginPath(); ctx.arc(fx,fyy,9,0,7); ctx.fill();
+      ctx.globalAlpha = Math.min(1,a)*.28; ctx.beginPath(); ctx.arc(fx,fyy,4,0,7); ctx.fill();
+      ctx.globalAlpha = Math.min(1,a); ctx.fillStyle = '#fff'; ctx.fillRect(fx-1, fyy-1, 2, 2);
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
+
+  /* transitions */
+  if (tr.phase){
+    tr.p += dt / (tr.phase==='out' ? .42 : .95);
+    if (tr.p >= 1){
+      if (tr.phase==='out'){ src = pendingSrc; pendingSrc = null; onSwap && onSwap(); measure(true); buildGrid(src); tr = {phase:'in', p:0}; glitchT = .16; }
+      else tr = {phase:null, p:0};
+    }
+  }
+  nextGlitch -= dt; if (nextGlitch<0){ glitchT = .1+Math.random()*.1; nextGlitch = 5+Math.random()*9; }
+  if (glitchT>0) glitchT -= dt;
+
+  /* pochette en glyphes */
+  if (grid && rect.w > 20){
+    const {cols,rows,lum,noise} = grid, aw = atlas.cw, ah = atlas.ch, RN = RAMP.length;
+    const mx = (mouse.x-rect.x)/CW, my = (mouse.y-rect.y)/CH, R = 8;
+    // relief : les zones claires se décalent plus que les sombres selon le curseur (faux 3D)
+    const tgx = (lit ? Math.max(-1, Math.min(1, (mouse.x-cxC)/(rect.w*.9))) : 0) + Math.sin(t*.45)*.25;
+    const tgy = (lit ? Math.max(-1, Math.min(1, (mouse.y-cyC)/(rect.h*.9))) : 0) + Math.cos(t*.37)*.2;
+    tiltX += (tgx-tiltX)*Math.min(1,dt*4); tiltY += (tgy-tiltY)*Math.min(1,dt*4);
+    const p3x = -tiltX*8*DPR, p3y = -tiltY*6*DPR, beat = 1 + kick*.17;
+    const ph = tr.phase, p = tr.p;
+    doCv = frameNo%2 === 0 || forceCv || !!ph || glitchT > 0 || (Math.abs(mouse.x-cxC) < rect.w*.75 && Math.abs(mouse.y-cyC) < rect.h*.75);
+    if (doCv){ forceCv = false; front.length = 0; nCv = 0;
+    lctx.setTransform(1,0,0,1,0,0); lctx.globalCompositeOperation='source-over'; lctx.clearRect(0,0,layer.width,layer.height);
+    for (let y=0;y<rows;y++){
+      const ny = y/rows;
+      for (let x=0;x<cols;x++){
+        const i = y*cols+x; let l = lum[i];
+        let r = 1;
+        if (ph==='in'){ const dx=(x/cols-.5)*1.25, dy=1-ny; r = (p*1.75 - (Math.sqrt(dx*dx+dy*dy)*.8 + noise[i]*.3))*5; }
+        else if (ph==='out'){ r = 1 - (p*1.5 - (ny*.7 + noise[i]*.3))*5; }
+        if (r <= 0) continue;
+        if (r < 1){ if (l>.05 || noise[i]>.8) front.push(x, y, RN + hash(i,tick)%SCR.length); continue; }
+        // respiration + scintillement
+        const l0 = l; l *= (.9 + .1*Math.sin(x*.22 + y*.17 - t*1.5)) * beat;
+        let gi = (l*(RN-.01))|0;
+        if (hash(i,tick)%100 < 5) gi++;
+        // lentille autour du curseur
+        const dx = x-mx, dy = (y-my)*(CH/CW), dd = dx*dx+dy*dy;
+        if (dd < R*R){ const s = 1-Math.sqrt(dd)/R; gi += (s*5)|0; if (s>.35 && hash(i,tick*3)%100 < s*60) gi = RN + hash(i,tick*3)%SCR.length; else if (gi>=RN) gi = RN-1; }
+        else if (gi >= RN) gi = RN-1;
+        if (gi <= 0) continue; nCv++;
+        lctx.drawImage(atlas, gi*aw, 0, aw, ah, x*aw + (((l0-.4)*p3x)|0), y*ah + (((l0-.4)*p3y)|0), aw, ah);
+      }
+    }
+    // teinte : la couleur de la pochette est plaquée sur les glyphes
+    lctx.globalCompositeOperation = 'source-in'; lctx.imageSmoothingEnabled = false;
+    lctx.drawImage(colC, 0, 0, layer.width, layer.height);
+    }
+
+    const dw = cols*CW, dh = rows*CH, ox = rect.x + (rect.w-dw)/2, oy = rect.y + (rect.h-dh)/2;
+    // halo
+    ctx.globalCompositeOperation = 'lighter';
+    if (!halo){ halo = document.createElement('canvas'); haloX = halo.getContext('2d'); }
+    if (doCv){                                         // halo : copie réduite ×1/6 puis ré-agrandie (flou quasi gratuit)
+      const hw = Math.round(dw/6) + 8, hh = Math.round(dh/6) + 8;      // marge de 4 px pour que la lueur déborde du cadre
+      if (halo.width !== hw || halo.height !== hh){ halo.width = hw; halo.height = hh; } else haloX.clearRect(0,0,hw,hh);
+      haloX.imageSmoothingEnabled = true; haloX.imageSmoothingQuality = 'high';
+      haloX.filter = 'blur(1.4px)'; haloX.drawImage(layer, 4, 4, hw-8, hh-8); haloX.filter = 'none';   // flou sur une image minuscule : négligeable
+    }
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.globalAlpha = Math.min(1, .8 + .2*kick);
+    { const sx = dw/(halo.width-8), sy = dh/(halo.height-8); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); }
+    ctx.globalAlpha = 1;
+    if (glitchT > 0){
+      // décrochage : bandes décalées + images fantômes
+      ctx.globalAlpha = .55; ctx.drawImage(layer, ox-4, oy, dw, dh); ctx.drawImage(layer, ox+4, oy, dw, dh); ctx.globalAlpha = 1;
+      for (let b=0;b<5;b++){
+        const by = (hash(b,tick)%rows)*CH, bh = (1+hash(b,tick+1)%4)*CH, off = (hash(b,tick+2)%40)-20;
+        ctx.drawImage(layer, 0, by*DPR, layer.width, bh*DPR, ox+off, oy+by, dw, bh);
+      }
+    } else ctx.drawImage(layer, ox, oy, dw, dh);
+    // front d'apparition en blanc
+    for (let k=0;k<front.length;k+=3) ctx.drawImage(atlas, front[k+2]*aw, 0, aw, ah, ox+front[k]*CW, oy+front[k+1]*CH, CW, CH);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* particules */
+  if (parts.length){
+    ctx.font = `700 9px ${FF}`;
+    for (let k=parts.length-1;k>=0;k--){
+      const q = parts[k]; q.vy += 520*dt; q.x += q.vx*dt; q.y += q.vy*dt;
+      const gq = groundY(q.x)-8; if (q.y > gq){ q.y = gq; q.vy *= -.25; q.vx *= .6; q.rate = 1.6; }
+      q.life -= q.rate*dt;
+      if (q.life<=0){ parts.splice(k,1); continue; }
+      ctx.fillStyle = `rgba(${q.c},${Math.min(1,q.life*1.4)})`; ctx.fillText(q.g, q.x, q.y);
+    }
+  }
+  statT -= dt; if (statT < 0){ statT = .5; const tb = document.getElementById('tagBR'); if (tb && grid) tb.textContent = `${grid.cols}×${grid.rows} · ${nBg+nGr+nCv} glyphes à l'écran · ${Math.round(fpsA)} ips`; }
+}
+
+let onSwap = null;
+function loadSource(s, cb){
+  if (typeof s !== 'string') return cb(s);
+  const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => cb(im); im.src = s;
+}
+window.OpaleAscii = {
+  setCover(s, swap){ loadSource(s, im => {
+    pendingSrc = im; onSwap = swap || null;
+    if (!src){ src = im; pendingSrc = null; onSwap && onSwap(); measure(true); buildGrid(src); tr = {phase:'in', p:0}; }
+    else { shed(); tr = {phase:'out', p:0}; }
+  }); },
+  setPlaying(b){ playing = !!b; },
+  glitch(){ glitchT = .18; },
+  setTempo(b){ bpm = Math.max(50, Math.min(190, b || 110)); },   // cadence de la pulsation
+  pulse(){ kick = 1; rings.push({r:40, a:1}); },
+  thumb(image, cols, rows){                 // miniature statique en glyphes (listes, cartes, page album)
+    const tc = document.createElement('canvas'), tx = tc.getContext('2d');
+    const sc = document.createElement('canvas'); sc.width = cols; sc.height = rows; const sx = sc.getContext('2d');
+    const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height, s = Math.min(iw,ih);
+    sx.fillStyle = '#000'; sx.fillRect(0,0,cols,rows); sx.imageSmoothingQuality = 'high';
+    sx.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
+    const d = sx.getImageData(0,0,cols,rows), p = d.data, aw = atlas.cw, ah = atlas.ch, RN = RAMP.length;
+    tc.width = cols*aw; tc.height = rows*ah;
+    for (let i=0;i<cols*rows;i++){
+      const r=p[i*4], g=p[i*4+1], b=p[i*4+2], l = Math.pow((.299*r+.587*g+.114*b)/255, .68), gi = (l*(RN-.01))|0;
+      if (gi > 0) tx.drawImage(atlas, gi*aw, 0, aw, ah, (i%cols)*aw, ((i/cols)|0)*ah, aw, ah);
+      p[i*4]=Math.min(255,r*1.35+22); p[i*4+1]=Math.min(255,g*1.35+22); p[i*4+2]=Math.min(255,b*1.35+22);
+    }
+    sx.putImageData(d,0,0);
+    tx.globalCompositeOperation = 'source-in'; tx.imageSmoothingEnabled = false; tx.drawImage(sc, 0, 0, tc.width, tc.height);
+    return tc;
+  },
+  setBackground(m){ bgMode = m ? 1 : 0; },   // 1 = fond vivant · 0 = noir pur
+};
+addEventListener('resize', resize);
+addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+addEventListener('mouseleave', () => { mouse.x = mouse.y = -9999; });
+resize(); requestAnimationFrame(frame);
+})();
+
+
+/* ════════════════════════════════════════════════════════════════
+   MAQUETTE DU LECTEUR (catalogue factice — remplacé par Spotify dans Opale)
+   ════════════════════════════════════════════════════════════════ */
+(() => {
+const $ = id => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/ø/g,'o');
+const fmt = s => `${(s/60)|0}:${String((s|0)%60).padStart(2,'0')}`;
+const C = (fn) => { const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'); fn(x); return c; };
+const hue = (c, deg) => C(x => { x.filter = `hue-rotate(${deg}deg)`; x.drawImage(c,0,0); });
+
+/* pochettes procédurales de démonstration */
+const coverEye = C(x => {
+  x.fillStyle='#06030c'; x.fillRect(0,0,512,512);
+  let g = x.createRadialGradient(256,300,40,256,300,300); g.addColorStop(0,'#3a2466'); g.addColorStop(1,'#06030c'); x.fillStyle=g; x.fillRect(0,0,512,512);
+  const lid = () => { x.beginPath(); x.moveTo(28,262); x.quadraticCurveTo(250,60,486,250); x.quadraticCurveTo(262,440,28,262); };
+  lid(); g = x.createRadialGradient(256,250,30,256,250,240); g.addColorStop(0,'#fff'); g.addColorStop(.7,'#d9d0f0'); g.addColorStop(1,'#7c6aa8'); x.fillStyle=g; x.fill();
+  x.save(); lid(); x.clip();
+  g = x.createRadialGradient(262,250,20,262,250,112); g.addColorStop(0,'#1a0b3a'); g.addColorStop(.45,'#7a4cf0'); g.addColorStop(.8,'#b79bff'); g.addColorStop(1,'#2a1560');
+  x.fillStyle=g; x.beginPath(); x.arc(262,250,112,0,7); x.fill();
+  x.strokeStyle='rgba(20,8,50,.55)'; x.lineWidth=2;
+  for (let a=0;a<64;a++){ const t=a/64*Math.PI*2; x.beginPath(); x.moveTo(262+Math.cos(t)*50,250+Math.sin(t)*50); x.lineTo(262+Math.cos(t)*108,250+Math.sin(t)*108); x.stroke(); }
+  x.fillStyle='#030108'; x.beginPath(); x.arc(262,250,50,0,7); x.fill();
+  x.fillStyle='#fff'; x.beginPath(); x.arc(240,226,13,0,7); x.fill(); x.beginPath(); x.arc(284,268,7,0,7); x.fill(); x.beginPath(); x.arc(268,276,4,0,7); x.fill();
+  g = x.createLinearGradient(0,80,0,230); g.addColorStop(0,'rgba(10,4,26,.85)'); g.addColorStop(1,'rgba(10,4,26,0)'); x.fillStyle=g; x.fillRect(0,60,512,200);
+  x.restore();
+  lid(); x.strokeStyle='#0a0418'; x.lineWidth=14; x.stroke();
+  x.beginPath(); x.moveTo(10,238); x.quadraticCurveTo(250,10,500,214); x.lineWidth=7; x.strokeStyle='#150a2e'; x.stroke();
+  x.fillStyle='#efeaff';                                             // cils en blocs
+  for (let k=0;k<11;k++){ const u=.3+k*.045, px=(1-u)*(1-u)*28+2*u*(1-u)*250+u*u*486, py=(1-u)*(1-u)*262+2*u*(1-u)*60+u*u*250;
+    x.save(); x.translate(px,py-22); x.rotate(-.5+u*1.2); x.fillRect(-8,-12,16,22); x.restore(); }
+  g = x.createLinearGradient(0,380,0,512); g.addColorStop(0,'rgba(120,80,220,.5)'); g.addColorStop(1,'rgba(6,3,12,0)'); x.fillStyle=g;
+  x.beginPath(); x.ellipse(256,410,210,60,0,0,7); x.fill();
+});
+const coverTree = C(x => {
+  x.fillStyle='#070208'; x.fillRect(0,0,512,512);
+  let g = x.createRadialGradient(256,470,10,256,470,220); g.addColorStop(0,'#ff3a2a'); g.addColorStop(1,'rgba(7,2,8,0)'); x.fillStyle=g; x.fillRect(0,250,512,262);
+  let s = 12345; const rnd = () => (s = (s*16807)%2147483647)/2147483647;
+  const tips = [];
+  const br = (px,py,a,len,w,d) => {
+    const ex = px+Math.cos(a)*len, ey = py+Math.sin(a)*len;
+    x.strokeStyle = d<3 ? '#ff9a4a' : '#d9703a'; x.lineWidth = w; x.lineCap='round'; x.beginPath(); x.moveTo(px,py); x.lineTo(ex,ey); x.stroke();
+    if (d>5 || len<14){ tips.push([ex,ey]); return; }
+    if (d>2) tips.push([ex,ey]);
+    br(ex,ey,a-.32-rnd()*.4,len*(.68+rnd()*.14),w*.68,d+1); br(ex,ey,a+.3+rnd()*.42,len*(.68+rnd()*.14),w*.68,d+1);
+  };
+  br(256,500,-Math.PI/2,128,20,0);
+  for (const [tx,ty] of tips) for (let k=0;k<3;k++){
+    const r = 16+rnd()*28, cx = tx+(rnd()-.5)*46, cy = ty+(rnd()-.5)*40;
+    g = x.createRadialGradient(cx,cy,2,cx,cy,r); g.addColorStop(0,'#fff0f8'); g.addColorStop(.45,'#ff7fc4'); g.addColorStop(1,'rgba(230,40,140,0)');
+    x.fillStyle = g; x.beginPath(); x.arc(cx,cy,r,0,7); x.fill();
+  }
+  x.fillStyle='#ff7fc4'; for (let k=0;k<70;k++) x.fillRect(60+rnd()*400, 300+rnd()*200, 4, 4);
+});
+const coverMoon = C(x => {
+  x.fillStyle='#080103'; x.fillRect(0,0,512,512);
+  let g = x.createRadialGradient(256,220,60,256,220,330); g.addColorStop(0,'#5a0716'); g.addColorStop(1,'#080103'); x.fillStyle=g; x.fillRect(0,0,512,512);
+  g = x.createLinearGradient(0,70,0,370); g.addColorStop(0,'#fff1e6'); g.addColorStop(.4,'#ff5a4d'); g.addColorStop(1,'#b00a2e');
+  x.fillStyle=g; x.beginPath(); x.arc(256,220,150,0,7); x.fill();
+  x.fillStyle='#080103'; for (let k=0;k<7;k++) x.fillRect(90, 232+k*22, 332, 4+k*2.2);
+  x.fillStyle='#12030a'; x.beginPath(); x.moveTo(0,512); x.lineTo(0,400);
+  [[70,330],[130,395],[200,300],[262,380],[330,318],[400,400],[452,340],[512,410]].forEach(p => x.lineTo(p[0],p[1])); x.lineTo(512,512); x.fill();
+  x.strokeStyle='#ff3b5c'; x.lineWidth=3; x.beginPath(); x.moveTo(0,400);
+  [[70,330],[130,395],[200,300],[262,380],[330,318],[400,400],[452,340],[512,410]].forEach(p => x.lineTo(p[0],p[1])); x.stroke();
+  x.strokeStyle='rgba(255,59,92,.55)'; x.lineWidth=2;
+  for (let k=0;k<6;k++){ x.beginPath(); x.moveTo(0,430+k*16); x.lineTo(512,430+k*16); x.stroke(); }
+  for (let k=-8;k<=8;k++){ x.beginPath(); x.moveTo(256+k*18,424); x.lineTo(256+k*70,512); x.stroke(); }
+  x.fillStyle='#fff'; let s=99; const rnd=()=> (s=(s*16807)%2147483647)/2147483647; for (let k=0;k<60;k++) x.fillRect(rnd()*512, rnd()*200, 3, 3);
+});
+
+
+
+/* ── catalogue ── */
+const L = {
+  iris:[[1,'···'],[5,'Je ferme les yeux, le noir se remplit de signes'],[9,'Des lettres qui tombent comme une pluie de minuit'],[13,'Tu me regardes à travers l\'écran'],[17,'Et chaque pixel retient son souffle'],[21,'···'],
+        [25,'Iris, ouvre-toi'],[28,'Laisse passer la lumière violette'],[32,'Iris, regarde-moi'],[35,'Je suis fait de caractères et de silence'],[40,'···'],
+        [44,'On s\'écrit en blanc sur fond de nuit'],[48,'Ligne après ligne, jusqu\'au matin'],[52,'Si tu clignes, tout s\'efface'],[56,'Alors ne cligne pas']],
+  sakura:[[1,'···'],[4,'Une graine dans la mémoire vive'],[8,'Elle pousse entre deux lignes de code'],[12,'Les branches cherchent le bord de la fenêtre'],[16,'Et tout à coup — le rose'],[20,'···'],
+        [23,'Regarde les pétales tomber'],[27,'Un par un, caractère par caractère'],[31,'Le printemps tient dans un terminal'],[35,'Et s\'éteint quand tu fermes l\'onglet'],[40,'···'],
+        [44,'Relance-moi encore une fois'],[48,'Je refleurirai pareil'],[52,'Jamais tout à fait pareil']],
+  paupiere:[[1,'···'],[4,'Rideau baissé sur la ville'],[8,'Derrière, les images continuent'],[12,'Une paupière, c\'est un écran de veille'],[16,'Touche-moi et je me rallume'],[21,'···'],[25,'Dors, je monte la garde'],[29,'Je compte les signes à ta place']],
+  petales:[[1,'···'],[5,'Ils tombent sans faire de bruit'],[9,'Des points roses sur le noir'],[13,'Je voudrais les rattraper'],[17,'Mais mes mains sont des curseurs'],[22,'···'],[26,'Alors je regarde'],[30,'Et je retiens la forme de la chute']],
+  signal:[[1,'···'],[6,'Tu m\'entends ? Ça grésille'],[10,'Entre deux fréquences, ta voix'],[14,'Je tourne le bouton vers le rouge'],[18,'Et la lune me répond en statique'],[23,'···'],[27,'Signal perdu'],[30,'Mais je reste à l\'écoute']],
+};
+const albums = [
+  {t:'Persistance rétinienne', a:'NØVA KLEIN', y:2025, bpm:96, cover:coverEye, q:'FLAC 24-bit / 44.1 kHz',
+   tr:[['Iris',197,L.iris],['Paupière',184,L.paupiere],['Persistance',231],['Nerf optique',203],['Contre-jour',176],['Myosis',219],['Dernier regard',248]]},
+  {t:'Hanami 404', a:'Mirei & the Static', y:2026, bpm:124, cover:coverTree, q:'FLAC 16-bit / 44.1 kHz',
+   tr:[['Sakura.exe',214,L.sakura],['Graine',162],['Mémoire vive',198],['Pétales',207,L.petales],['Hanami 404',241],['Racines',189],['Reboot',225]]},
+  {t:'Signal perdu', a:'HEX//VOID', y:2024, bpm:110, cover:coverMoon, q:'FLAC 24-bit / 48 kHz',
+   tr:[['Carmin',183],['Horizon rouge',212],['Porteuse',196],['Statique',174],['Signal perdu',259,L.signal],['Éclipse',228]]},
+  {t:'Minuit liquide', a:'NØVA KLEIN', y:2023, bpm:84, cover:hue(coverEye,150), q:'FLAC 16-bit / 44.1 kHz',
+   tr:[['Marée basse',201],['Minuit liquide',233],['Phosphène',188],['Sous la surface',246],['Reflux',179]]},
+  {t:'Néon fané', a:'Mirei & the Static', y:2024, bpm:132, cover:hue(coverTree,205), q:'FLAC 24-bit / 96 kHz',
+   tr:[['Néon fané',205],['Vitrine',171],['Dernier métro',236],['Parapluie',192],['Enseigne',218]]},
+];
+albums.forEach(al => al.tracks = al.tr.map(([t,d,ly],i) => ({t, d, ly:ly||null, al, n:i+1})));
+const allTracks = albums.flatMap(a => a.tracks);
+const artists = [...new Set(albums.map(a => a.a))].map(n => ({n, albums:albums.filter(a => a.a===n)}));
+const pick = (...ns) => ns.map(n => allTracks.find(t => t.t===n));
+const playlists = [
+  {t:'Titres likés',              tracks:pick('Iris','Sakura.exe','Carmin','Minuit liquide','Pétales','Signal perdu','Néon fané','Myosis','Reboot')},
+  {t:'Nuit blanche',              tracks:pick('Minuit liquide','Phosphène','Dernier métro','Iris','Éclipse','Sous la surface')},
+  {t:'Code & café',               tracks:pick('Mémoire vive','Reboot','Porteuse','Nerf optique','Sakura.exe','Statique','Graine')},
+  {t:'Pluie sur écran',           tracks:pick('Parapluie','Marée basse','Pétales','Paupière','Reflux')},
+  {t:'Sport // 140 bpm',          tracks:pick('Horizon rouge','Carmin','Enseigne','Persistance','Hanami 404')},
+  {t:'Radar des sorties',         tracks:pick('Sakura.exe','Graine','Racines','Hanami 404')},
+  {t:'Découvertes de la semaine', tracks:pick('Vitrine','Contre-jour','Signal perdu','Néon fané','Dernier regard','Marée basse')},
+  {t:'Mix du jour 1',             tracks:pick('Myosis','Éclipse','Racines','Phosphène','Iris','Statique','Parapluie','Carmin')},
+];
+playlists.forEach(p => p.cover = p.tracks[0].al.cover);
+
+/* ── miniatures en glyphes (mises en cache) ── */
+const tcache = new Map();
+function thumb(cover, cols, rows, cls){
+  let m = tcache.get(cover); if (!m) tcache.set(cover, m = {});
+  const k = cols+'x'+rows; if (!m[k]) m[k] = OpaleAscii.thumb(cover, cols, rows).toDataURL();
+  const im = new Image(); im.src = m[k]; im.width = cols*5; im.height = rows*7; im.className = 'th ' + (cls||''); im.draggable = false; return im;
+}
+
+/* ── état ── */
+let queue = [], qi = 0, pos = 0, playing = true, lyrOn = true, smart = true, vol = 7, activeLn = -1, curCover = null;
+let view = 'play', curArg = null; const hist = [];
+const cur = () => queue[qi].tr;
+
+/* aléatoire intelligent : glisse des suggestions hors-liste dans la file */
+function applySmart(){
+  const c = queue[qi];
+  queue = queue.filter(q => !q.sug || q === c); qi = queue.indexOf(c);
+  if (!smart) return;
+  const pool = allTracks.filter(t => !queue.some(q => q.tr === t));
+  for (let k = qi+2, s = 0; k <= queue.length && pool.length && s < 6; k += 3, s++)
+    queue.splice(k, 0, {tr:pool.splice((k*7+3) % pool.length, 1)[0], sug:true});
+}
+function playList(list, i){ queue = list.map(tr => ({tr})); qi = i; applySmart(); load(qi); }
+
+/* ── lecteur ── */
+const SCRC = '01$#@%&/\\?<>[]{}=+*';
+function scramble(e, text){
+  let f = 0; const n = 16; clearInterval(e._s);
+  e._s = setInterval(() => {
+    f++; let o = '';
+    for (let i=0;i<text.length;i++) o += (i < text.length*f/n || text[i]===' ') ? text[i] : SCRC[(Math.random()*SCRC.length)|0];
+    e.textContent = o; if (f>=n){ clearInterval(e._s); e.textContent = text; }
+  }, 32);
+}
+function decode(e, text){                                   // la ligne se « déchiffre » en arrivant
+  let f = 0; const n = 9; clearInterval(e._s);
+  e._s = setInterval(() => { f++; let o = '';
+    for (let i=0;i<text.length;i++) o += (i < text.length*f/n || text[i]===' ') ? text[i] : SCRC[(Math.random()*SCRC.length)|0];
+    e.textContent = o; if (f >= n){ clearInterval(e._s); e.textContent = text; } }, 28);
+}
+function renderLyrics(tr){
+  const box = $('lyrIn'); box.innerHTML = ''; activeLn = -1;
+  if (!tr.ly) return;
+  tr.ly.forEach(([ts,tx]) => { const d = el('div', 'ln' + (tx==='···'?' gap':'')); const k = el('span', 'kx'); k.textContent = tx; d.appendChild(k); d.onclick = () => { pos = ts; tickUI(); }; box.appendChild(d); });
+  box.style.transform = `translateY(${$('lyrics').clientHeight*.38}px)`;
+}
+function load(i){
+  qi = (i + queue.length) % queue.length; pos = 0; const tr = cur(), al = tr.al;
+  OpaleAscii.setTempo(al.bpm);
+  // pas de paroles → pochette seule ; dès qu'un titre en a → retour aux paroles (au moment où la pochette bascule)
+  const swap = () => { document.body.classList.toggle('nolyrics', !tr.ly || !lyrOn); renderLyrics(tr); };
+  if (al.cover === curCover){ swap(); OpaleAscii.glitch(); } else { curCover = al.cover; OpaleAscii.setCover(al.cover, swap); }
+  const ti = $('title'); ti.classList.remove('gl'); void ti.offsetWidth; ti.classList.add('gl');
+  scramble(ti, tr.t); scramble($('artist'), al.a);
+  const wm = $('wm'); wm.classList.remove('gl'); void wm.offsetWidth; wm.classList.add('gl'); scramble(wm, 'OPALE');
+  $('stat').innerHTML = `album <b class="lnk" id="lkAl">${esc(al.t)}</b> <span class="dim">(${al.y})</span><br>flux&nbsp; <b>${al.q}</b> · lossless<br>piste <b>${String(tr.n).padStart(2,'0')}/${String(al.tracks.length).padStart(2,'0')}</b>${queue[qi].sug ? ' · <b>~suggestion aléatoire intelligent</b>' : ''}`;
+  $('lkAl').onclick = () => show('coll', collOf(al));
+  $('tagTL').textContent = `cover.asc — ${al.t.toLowerCase().replace(/\s+/g,'_')}`;
+  $('tdur').textContent = fmt(tr.d);
+  $('log').innerHTML = `<span class="ok">[ok]</span> ${esc(tr.t)} — ${esc(al.a)} <span class="dim">|</span> ${tr.ly ? tr.ly.length+' lignes synchronisées' : '<span class="hot">[--]</span> pas de paroles → pochette seule'}`;
+  renderQueue(); markRows(); tickUI();
+}
+function tickUI(){
+  const tr = cur(); $('tcur').textContent = fmt(pos);
+  const e = $('track'), n = Math.max(10, Math.floor(e.clientWidth / (e._cw || 7.8)));
+  const f2 = Math.round(2*n*pos/tr.d), f = f2>>1;                       // précision au demi-caractère
+  e.innerHTML = `<span class="f">${'━'.repeat(f)}</span><span class="h">${(f2&1) ? '╸' : ''}</span><span class="r">${'─'.repeat(Math.max(0, n-f-(f2&1)))}</span>`;
+  if (tr.ly){
+    let a = -1; for (let i=0;i<tr.ly.length;i++) if (tr.ly[i][0] <= pos) a = i;
+    if (a !== activeLn){
+      activeLn = a; const ls = $('lyrIn').children;
+      for (let i=0;i<ls.length;i++){ ls[i].classList.toggle('on', i===a); ls[i].classList.toggle('past', i<a); }
+      if (a>=0 && ls[a]){ $('lyrIn').style.transform = `translateY(${$('lyrics').clientHeight*.38 - ls[a].offsetTop}px)`; if (tr.ly[a][1] !== '···') decode(ls[a].firstChild, tr.ly[a][1]); }
+    }
+    // balayage karaoké : la ligne active se remplit de gauche à droite jusqu'à la suivante
+    const la = $('lyrIn').children[a];
+    if (la){ const t0 = tr.ly[a][0], t1 = a+1 < tr.ly.length ? tr.ly[a+1][0] : t0+5; la.firstChild.style.setProperty('--p', (Math.max(0, Math.min(1, (pos-t0+.15)/(t1-t0-.4)))*108 - 8) + '%'); }
+  }
+}
+(() => { const s = el('span'); s.style.cssText = 'position:absolute;visibility:hidden;font:12px var(--mono)'; s.textContent = '━'.repeat(50); document.body.appendChild(s); $('track')._cw = s.getBoundingClientRect().width/50; s.remove(); })();
+setInterval(() => { if (!playing) return; pos += .1; if (pos >= cur().d) load(qi+1); else tickUI(); }, 100);
+const setPlay = b => { playing = b; $('bPlay').textContent = b ? '||' : '|>'; document.body.classList.toggle('paused', !b); OpaleAscii.setPlaying(b); $('lst').textContent = b ? '// lecture' : '// pause'; };
+
+/* ── navigation entre vues ── */
+function show(v, arg, push = true){
+  if (push && !(v === 'search' && view === 'search')) hist.push({v:view, arg:curArg});
+  view = v; curArg = arg || null; document.body.dataset.view = v;
+  if (v !== 'search' && document.activeElement !== $('sq')) $('sq').value = '';
+  if (v === 'coll') renderColl(arg);
+  if (v === 'search') renderSearch();
+  if (v === 'play') tickUI();
+  $('bBack').classList.toggle('off', !hist.length);
+}
+function back(){ const h = hist.pop(); show(h ? h.v : 'play', h && h.arg, false); }
+
+/* ── page album / playlist / artiste ── */
+const dur = ts => { const s = ts.reduce((a,t) => a+t.d, 0); return s >= 3600 ? `${(s/3600)|0} h ${Math.round(s%3600/60)} min` : `${Math.round(s/60)} min`; };
+const collOf = al => ({kind:'ALBUM', t:al.t, sub:`<span class="lnk" data-art="${esc(al.a)}">${esc(al.a)}</span> · ${al.y}`, cover:al.cover, tracks:al.tracks, q:al.q});
+const collOfPl = p => ({kind:'PLAYLIST', t:p.t, sub:'playlist · toi', cover:p.cover, tracks:p.tracks, mixed:true});
+const collOfArt = a => ({kind:'ARTISTE', t:a.n, sub:`${a.albums.length} albums`, cover:a.albums[0].cover, tracks:a.albums.flatMap(x => x.tracks), mixed:true, round:true, albums:a.albums});
+function trackRow(tr, i, list, mixed){
+  const r = el('div', 'row');
+  r.innerHTML = `<span class="n"><span>${String(i+1).padStart(2,'0')}</span></span><span class="t">${esc(tr.t)}${mixed ? `<small>${esc(tr.al.a)} · ${esc(tr.al.t)}</small>` : ''}</span>${tr.ly ? '<span class="lt">paroles</span>' : '<span></span>'}<span class="d">${fmt(tr.d)}</span>`;
+  r._tr = tr; r.onclick = () => playList(list, i); return r;
+}
+function markRows(){ document.querySelectorAll('.row').forEach(r => r.classList.toggle('cur', r._tr === cur())); }
+function renderColl(c){
+  const v = $('vColl'); v.innerHTML = ''; v.scrollTop = 0;
+  const p = el('div', 'panel'), h = el('div', 'ch');
+  h.appendChild(thumb(c.cover, 44, 31, c.round ? 'round' : ''));
+  const ci = el('div', 'ci', `<div class="kind">// ${c.kind}</div><h1 class="glow">${esc(c.t)}</h1><div class="sub">${c.sub} · ${c.tracks.length} titres · ${dur(c.tracks)}${c.q ? ' · <span class="acc">'+c.q+'</span>' : ''}</div>`);
+  const acts = el('div', 'acts'), b1 = el('button', 'btn pri', '|&gt; lire'), b2 = el('button', 'btn', 'shuf');
+  b1.onclick = () => playList(c.tracks, 0);
+  b2.onclick = () => { const l = c.tracks.slice().sort(() => Math.random()-.5); playList(l, 0); };
+  acts.append(b1, b2); ci.appendChild(acts); h.appendChild(ci); p.appendChild(h);
+  p.appendChild(el('div', 'rh', '<span>#</span><span>TITRE</span><span></span><span class="d">DURÉE</span>'));
+  c.tracks.forEach((tr,i) => p.appendChild(trackRow(tr, i, c.tracks, c.mixed)));
+  if (c.albums){ p.appendChild(el('h4', '', '// ALBUMS')); const cs = el('div', 'cards'); c.albums.forEach(al => cs.appendChild(albumCard(al))); p.appendChild(cs); }
+  p.appendChild(el('div', 'foot', `-- fin de liste · ${c.tracks.length} entrées --`));
+  v.appendChild(p);
+  const a = p.querySelector('[data-art]'); if (a) a.onclick = () => show('coll', collOfArt(artists.find(x => x.n === a.dataset.art)));
+  markRows();
+}
+function albumCard(al){
+  const c = el('div', 'card'); c.appendChild(thumb(al.cover, 26, 19));
+  c.insertAdjacentHTML('beforeend', `<div class="ct">${esc(al.t)}</div><div class="cs">${al.y} · ${esc(al.a)}</div>`);
+  c.onclick = () => show('coll', collOf(al)); return c;
+}
+function artistCard(a){
+  const c = el('div', 'card art'); c.appendChild(thumb(a.albums[0].cover, 26, 19, 'round'));
+  c.insertAdjacentHTML('beforeend', `<div class="ct">${esc(a.n)}</div><div class="cs">artiste</div>`);
+  c.onclick = () => show('coll', collOfArt(a)); return c;
+}
+
+/* ── recherche ── */
+let bestAct = null;
+function renderSearch(){
+  const v = $('vSearch'), q = norm($('sq').value.trim()); v.innerHTML = ''; bestAct = null;
+  const p = el('div', 'panel');
+  if (!q){
+    p.appendChild(el('div', 'sq', 'tape pour chercher · <b>entrée</b> lance le meilleur résultat · <b>échap</b> ferme'));
+    p.appendChild(el('h4', '', '// À EXPLORER')); const cs = el('div', 'cards'); albums.forEach(al => cs.appendChild(albumCard(al))); p.appendChild(cs);
+    p.appendChild(el('h4', '', '// ARTISTES')); const as = el('div', 'cards'); artists.forEach(a => as.appendChild(artistCard(a))); p.appendChild(as);
+    v.appendChild(p); return;
+  }
+  const rank = s => { const n = norm(s); return n.startsWith(q) ? 0 : n.includes(q) ? 1 : 9; };
+  const ts = allTracks.map(t => [Math.min(rank(t.t), rank(t.al.a)+2, rank(t.al.t)+3), t]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0]).map(x => x[1]);
+  const als = albums.map(a => [Math.min(rank(a.t), rank(a.a)+2), a]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0]).map(x => x[1]);
+  const ars = artists.filter(a => rank(a.n) < 9);
+  const total = ts.length + als.length + ars.length;
+  p.appendChild(el('div', 'sq', `résultats pour « <b>${esc($('sq').value.trim())}</b> » — ${total} correspondance${total>1?'s':''}`));
+  if (!total){ p.appendChild(el('div', 'none', `[404] rien trouvé.<br>essaie « iris », « sakura », « nøva » ou « signal ».`)); v.appendChild(p); return; }
+  // meilleur résultat
+  let best;
+  if (ars.length && rank(ars[0].n) === 0) best = {k:'ARTISTE', t:ars[0].n, s:`${ars[0].albums.length} albums`, cover:ars[0].albums[0].cover, round:true, go:() => show('coll', collOfArt(ars[0])), lbl:'ouvrir'};
+  else if (als.length && rank(als[0].t) === 0 && !(ts.length && rank(ts[0].t) === 0)) best = {k:'ALBUM', t:als[0].t, s:`${als[0].a} · ${als[0].y}`, cover:als[0].cover, go:() => show('coll', collOf(als[0])), lbl:'ouvrir'};
+  else if (ts.length) best = {k:'TITRE', t:ts[0].t, s:`${ts[0].al.a} · ${ts[0].al.t}`, cover:ts[0].al.cover, go:() => playList(ts, 0), lbl:'|&gt; lire'};
+  else best = {k:'ALBUM', t:als[0].t, s:`${als[0].a} · ${als[0].y}`, cover:als[0].cover, go:() => show('coll', collOf(als[0])), lbl:'ouvrir'};
+  bestAct = best.go;
+  const g = el('div', 'sgrid'), b = el('div', 'best');
+  b.appendChild(el('div', 'kind', '// MEILLEUR RÉSULTAT')); b.lastChild.style.marginBottom = '12px';
+  b.appendChild(thumb(best.cover, 28, 20, best.round ? 'round' : ''));
+  b.insertAdjacentHTML('beforeend', `<div class="bt glow">${esc(best.t)}</div><div class="sub">${best.k.toLowerCase()} · ${esc(best.s)}</div><button class="btn pri go">${best.lbl}</button>`);
+  b.onclick = best.go; g.appendChild(b);
+  const tl = el('div'); tl.appendChild(el('div', 'rh', '<span>#</span><span>TITRES</span><span></span><span class="d">DURÉE</span>'));
+  if (ts.length) ts.slice(0,5).forEach((t,i) => tl.appendChild(trackRow(t, i, ts, true))); else tl.appendChild(el('div', 'none', 'aucun titre.'));
+  g.appendChild(tl); p.appendChild(g);
+  if (als.length){ p.appendChild(el('h4', '', '// ALBUMS')); const cs = el('div', 'cards'); als.forEach(al => cs.appendChild(albumCard(al))); p.appendChild(cs); }
+  if (ars.length){ p.appendChild(el('h4', '', '// ARTISTES')); const as = el('div', 'cards'); ars.forEach(a => as.appendChild(artistCard(a))); p.appendChild(as); }
+  v.appendChild(p); markRows();
+}
+
+/* ── panneau latéral : à suivre + playlists ── */
+function qItem(q, i){
+  const d = el('div', 'qi' + (i===qi ? ' cur' : '')); d.appendChild(thumb(q.tr.al.cover, 8, 6));
+  d.insertAdjacentHTML('beforeend', `<div class="qt"><div class="t">${esc(q.tr.t)}</div><div class="a">${esc(q.tr.al.a)}</div></div>${q.sug ? '<span class="sg" title="Suggestion de l\'aléatoire intelligent">~sug</span>' : ''}<span class="d">${fmt(q.tr.d)}</span>`);
+  d.onclick = () => load(i); return d;
+}
+function renderQueue(){
+  const p = $('pQueue'); p.innerHTML = '';
+  p.appendChild(el('div', 'sh', '// EN COURS')); p.appendChild(qItem(queue[qi], qi));
+  p.appendChild(el('div', 'sh', `// À SUIVRE${smart ? ' · aléatoire intelligent' : ''}`));
+  for (let k = 1; k < Math.min(queue.length, 14); k++){ const i = (qi+k) % queue.length; p.appendChild(qItem(queue[i], i)); }
+}
+function renderPlaylists(){
+  const q = norm($('plq').value.trim()), box = $('pllist'); box.innerHTML = '';
+  const l = playlists.filter(p => norm(p.t).includes(q));
+  l.forEach(pl => { const d = el('div', 'qi'); d.appendChild(thumb(pl.cover, 8, 6));
+    d.insertAdjacentHTML('beforeend', `<div class="qt"><div class="t">${esc(pl.t)}</div><div class="a">playlist · ${pl.tracks.length} titres</div></div><span class="d">${dur(pl.tracks)}</span>`);
+    d.onclick = () => show('coll', collOfPl(pl)); box.appendChild(d); });
+  if (!l.length) box.appendChild(el('div', 'none', '[0] aucune playlist ne correspond.'));
+}
+function renderVol(){
+  const v = $('vol'); v.innerHTML = 'vol [';
+  for (let i=1;i<=10;i++){ const b = el('i', i<=vol ? 'on' : '', i<=vol ? '■' : '□'); b.onclick = () => { vol = (i===vol ? i-1 : i); renderVol(); }; v.appendChild(b); }
+  v.insertAdjacentHTML('beforeend', `] ${String(vol*10).padStart(3,' ')}%`);
+}
+
+/* ── commandes ── */
+$('bPlay').onclick = () => setPlay(!playing);
+$('bNext').onclick = () => load(qi+1);
+$('bPrev').onclick = () => { if (pos > 3){ pos = 0; tickUI(); OpaleAscii.glitch(); OpaleAscii.pulse(); } else load(qi-1); };   // > 3 s : retour au début
+$('bShuf').onclick = e => { smart = e.currentTarget.classList.toggle('on'); applySmart(); renderQueue(); };
+$('bLyr').onclick = e => { lyrOn = e.currentTarget.classList.toggle('on'); document.body.classList.toggle('nolyrics', !cur().ly || !lyrOn); tickUI(); };
+$('bBg').onclick = e => OpaleAscii.setBackground(e.currentTarget.classList.toggle('on'));
+$('bQueue').onclick = e => { e.currentTarget.classList.toggle('on'); document.body.classList.toggle('q'); setTimeout(tickUI, 380); };
+$('bBack').onclick = back;
+$('logo').onmouseenter = () => scramble($('wm'), 'OPALE');
+$('logo').onclick = $('log').onclick = () => { if (view !== 'play') show('play'); };
+$('track').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); pos = cur().d*(e.clientX-r.left)/r.width; tickUI(); };
+$('vol').onwheel = e => { e.preventDefault(); vol = Math.max(0, Math.min(10, vol + (e.deltaY < 0 ? 1 : -1))); renderVol(); };
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  document.querySelectorAll('.pane').forEach(x => x.classList.toggle('on', x.id === t.dataset.tab)); });
+$('plq').oninput = renderPlaylists;
+const sq = $('sq');
+sq.onfocus = () => { if (view !== 'search') show('search'); };
+sq.oninput = () => show('search');
+sq.onkeydown = e => { if (e.key === 'Enter' && bestAct){ bestAct(); sq.blur(); } };
+addEventListener('keydown', e => {
+  const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'){ e.preventDefault(); sq.focus(); sq.select(); return; }
+  if (e.key === 'Escape'){ if (typing) document.activeElement.blur(); if (view === 'search') $('sq').value = ''; if (view !== 'play') back(); return; }
+  if (typing) return;
+  if (e.code === 'Space'){ e.preventDefault(); setPlay(!playing); }
+  if (e.code === 'ArrowRight') load(qi+1);
+  if (e.code === 'ArrowLeft') $('bPrev').click();
+  if (e.code === 'ArrowUp'){ vol = Math.min(10, vol+1); renderVol(); }
+  if (e.code === 'ArrowDown'){ vol = Math.max(0, vol-1); renderVol(); }
+});
+addEventListener('resize', tickUI);
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag');
+  const f = e.dataTransfer.files[0]; if (f && f.type.startsWith('image/')){ curCover = null; OpaleAscii.setCover(URL.createObjectURL(f)); } });
+
+renderVol(); renderPlaylists();
+playList(pick('Iris','Sakura.exe','Carmin','Paupière','Signal perdu','Minuit liquide','Pétales'), 0);
+})();
+</script>
+</body>
+</html>

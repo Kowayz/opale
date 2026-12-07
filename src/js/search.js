@@ -120,6 +120,7 @@ export class SearchPage {
   // ---------- États simples ----------
 
   renderEmpty() {
+    if (this.h.forYou) return this.renderForYou();
     const recent = this.recent();
     const box = h("div", "sr-empty",
       h("div", "sr-empty-icon", svgUse("i-search")),
@@ -141,6 +142,34 @@ export class SearchPage {
       box.append(h("div", "sr-recent", h("div", "sr-label", "Recherches récentes", clear), chips));
     }
     this.body.replaceChildren(box);
+  }
+
+  /** Page vide : bonjour, recherches récentes, puis les recommandations (voir foryou.js). */
+  renderForYou() {
+    const recent = this.recent();
+    const head = h("div", "fy-hello",
+      h("h1", "fy-hello-title", this.h.greeting?.() ?? "Qu'est-ce qu'on écoute ?"),
+      h("p", "fy-hello-sub", "Cherche un titre, un album ou un artiste… ou laisse-toi tenter."),
+    );
+    if (recent.length) {
+      const chips = h("div", "sr-chips fy-chips");
+      for (const q of recent) {
+        const c = h("button", "sr-chip", svgUse("i-history", "sr-chip-ico"), q);
+        c.addEventListener("click", () => this.h.onPickRecent(q));
+        chips.append(c);
+      }
+      const clear = h("button", "sr-chip-clear", "Effacer");
+      clear.addEventListener("click", () => {
+        localStorage.removeItem(RECENT_KEY);
+        chips.remove();
+        clear.remove();
+      });
+      chips.append(clear);
+      head.append(chips);
+    }
+    const box = h("div", "fy-box");
+    this.body.replaceChildren(h("div", "fy", head, box));
+    this.h.forYou.render(box);
   }
 
   renderMessage(text) {

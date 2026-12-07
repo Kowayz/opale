@@ -5,10 +5,27 @@ import { getToken } from "./auth.js";
 const BASE = "https://api.spotify.com/v1";
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, reason = "") {
     super(message);
     this.status = status;
+    this.reason = reason; // ex. « QUOTA_EXCEEDED » : le quota de requêtes de la clé d'appli est épuisé
   }
+}
+
+// Limite de requêtes de Spotify (partagée par tous ceux qui utilisent la même clé d'appli) :
+// quand Spotify dit « trop de demandes », TOUTES les requêtes d'Opale font une pause, au lieu
+// d'insister chacune de leur côté (ce qui prolongeait le blocage).
+let blockedUntil = 0;
+let backoff = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Temps restant avant de pouvoir réinterroger Spotify (0 si rien ne bloque). */
+export const rateLimitWait = () => Math.max(0, blockedUntil - Date.now());
+
+function noteRateLimit(res) {
+  const ra = Number(res.headers.get("Retry-After"));
+  // Délai donné par Spotify, sinon on attend de plus en plus longtemps : 2 s, 4 s, 8 s… (30 s au plus).
+  backoff = ra > 0 ? Math.min(ra * 1000, 60000) : Math.min(30000, backoff ? backoff * 2 : 2000);
+  blockedUntil = Math.max(blockedUntil, Date.now() + backoff);
 }
 
 export async function api(path, { method = "GET", body, query } = {}) {
@@ -31,19 +48,27 @@ export async function api(path, { method = "GET", body, query } = {}) {
     }
   };
 
+  if (rateLimitWait()) await sleep(rateLimitWait());
   let res = await send();
   // Jeton refusé (expiré pendant que le PC dormait…) : on le renouvelle et on réessaie une fois.
   if (res.status === 401) res = await send(true);
-  // Limite de requêtes : on attend ce que Spotify demande, une seule fois.
+  // Limite de requêtes : pause générale, puis un nouvel essai.
   if (res.status === 429) {
-    const wait = Math.min(Number(res.headers.get("Retry-After") || 1), 10);
-    await new Promise((r) => setTimeout(r, wait * 1000));
+    noteRateLimit(res);
+    await sleep(rateLimitWait());
     res = await send();
+    if (res.status === 429) noteRateLimit(res);
   }
+  if (res.ok) backoff = 0;
   if (!res.ok) {
     let msg = `Erreur ${res.status}`;
-    try { msg = (await res.json()).error?.message || msg; } catch {}
-    throw new ApiError(res.status, msg);
+    let reason = "";
+    try {
+      const err = (await res.json()).error;
+      msg = err?.message || msg;
+      reason = err?.reason || "";
+    } catch {}
+    throw new ApiError(res.status, msg, reason);
   }
   if (res.status === 204) return null;
   // Certaines commandes (suivant, précédent…) renvoient un simple identifiant au lieu de JSON.
@@ -102,6 +127,10 @@ export const playContext = (deviceId, contextUri, offsetUri) =>
     query: { device_id: deviceId },
     body: { context_uri: contextUri, ...(offsetUri ? { offset: { uri: offsetUri } } : {}) },
   });
+
+/** Lance une liste de titres (les mix d'Opale, qui ne sont pas des playlists Spotify). */
+export const playUris = (deviceId, uris) =>
+  api("/me/player/play", { method: "PUT", query: { device_id: deviceId }, body: { uris } });
 
 /** Retire un titre d'une playlist (toutes ses occurrences). Nouvelle adresse « items », sinon l'ancienne « tracks ». */
 export async function removeFromPlaylist(playlistId, uri) {
@@ -193,14 +222,39 @@ export async function artistTopTracks(id, name) {
 }
 
 // ---------- Titres likés ----------
-// Ancienne adresse « /me/tracks », nouvelle « /me/library » : on essaie l'une puis l'autre.
+// Nouvelle adresse « /me/library » (l'ancienne « /me/tracks » refuse désormais ces actions) ;
+// l'ancienne reste en secours si la nouvelle n'existe pas pour ce compte.
 
 async function library(method, ids, path = "") {
   try {
-    return await api(`/me/tracks${path}`, { method, query: { ids: ids.join(",") } });
+    return await api(`/me/library${path}`, { method, query: { uris: ids.map((id) => `spotify:track:${id}`).join(",") } });
   } catch (e) {
     if (![400, 404, 405, 410].includes(e.status)) throw e;
-    return api(`/me/library${path}`, { method, query: { uris: ids.map((id) => `spotify:track:${id}`).join(",") } });
+    return api(`/me/tracks${path}`, { method, query: { ids: ids.join(",") } });
+  }
+}
+
+/** Spotify répond 403 « Insufficient client scope » quand une autorisation manque. */
+export const isScopeError = (e) => e?.status === 403 && /scope/i.test(e.message ?? "");
+
+/** Le titre est-il déjà dans cette playlist ? (on regarde jusqu'à `max` titres, pour rester léger) */
+export async function playlistHas(playlistId, uri, max = 800) {
+  for (let offset = 0; offset < max; offset += 100) {
+    const page = await playlistItems(playlistId, offset).catch(() => null);
+    if (!page) return false;
+    if ((page.items ?? []).some((it) => (it?.track ?? it?.item)?.uri === uri)) return true;
+    if (!page.next) return false;
+  }
+  return false;
+}
+
+/** Ajoute un titre à une de tes playlists (nouvelle adresse « items », sinon l'ancienne « tracks »). */
+export async function addToPlaylist(playlistId, uri) {
+  try {
+    return await api(`/playlists/${playlistId}/items`, { method: "POST", body: { uris: [uri] } });
+  } catch (e) {
+    if (![400, 404, 405].includes(e.status)) throw e;
+    return api(`/playlists/${playlistId}/tracks`, { method: "POST", body: { uris: [uri] } });
   }
 }
 export const isLiked = (id) => library("GET", [id], "/contains").then((r) => !!r?.[0]);

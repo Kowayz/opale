@@ -33,6 +33,18 @@ export class QueueOverlay {
     this.context = undefined;
     this.skipNext = false;
     this.working = Promise.resolve();
+    this.paused = false; // pendant le DJ de Spotify : rien n'est envoyé à sa file (ça arrêterait le DJ)
+  }
+
+  /** DJ en cours : on n'envoie plus rien à la file de Spotify (ajouter un titre met fin au DJ). */
+  setPaused(on) {
+    this.paused = on;
+    if (on) {
+      this.inserts = [];
+      this.hidden.clear();
+      this.expected.clear();
+      this.h.onChange?.();
+    }
   }
 
   serial(fn) {
@@ -46,10 +58,22 @@ export class QueueOverlay {
     const first = this.context === undefined;
     this.context = uri;
     if (first) return;
+    // Titres déjà envoyés à Spotify pour l'ancienne playlist : ils resteraient dans sa file et joueraient
+    // sans prévenir. On les signale pour qu'ils soient sautés automatiquement.
+    const leftovers = [...this.expected.entries()].filter(([, n]) => n > 0).map(([u]) => u);
+    if (leftovers.length) this.h.onOrphans?.(leftovers);
     this.inserts = [];
     this.hidden.clear();
     this.expected.clear();
     this.h.onChange?.();
+  }
+
+  /** Retire des titres prévus (pas encore envoyés à Spotify). */
+  unplan(uris) {
+    const set = new Set(uris);
+    const before = this.inserts.length;
+    this.inserts = this.inserts.filter((i) => i.sent || !set.has(i.track.uri));
+    if (this.inserts.length !== before) this.h.onChange?.();
   }
 
   /**
@@ -102,6 +126,8 @@ export class QueueOverlay {
    */
   onTrack(uri) {
     if (!uri) return "play";
+    // Un titre déplacé existe en deux exemplaires : la copie envoyée (jouée) puis l'original (sauté).
+    // Un titre envoyé puis mis de côté (changement d'ambiance) n'est plus compté comme envoyé : il est sauté.
     if (take(this.expected, uri)) {
       this.fire(uri);
       return "play";
@@ -112,6 +138,7 @@ export class QueueOverlay {
   }
 
   fire(uri) {
+    if (this.paused) return;
     const due = this.inserts.filter((i) => i.after === uri);
     if (due.length) this.serial(() => this.send(due));
   }
@@ -160,6 +187,15 @@ export class QueueOverlay {
     }
     this.reanchor(e.track.uri, prev);
     return e;
+  }
+
+  /** Met de côté des titres déjà envoyés à Spotify : ils disparaissent de la file et seront sautés. */
+  hideUris(uris) {
+    for (const u of uris) {
+      if ((this.expected.get(u) ?? 0) > 0) bump(this.expected, u, -1); // il ne compte plus comme « envoyé »
+      bump(this.hidden, u, 1);
+    }
+    if (uris.length) this.h.onChange?.();
   }
 
   remove(queueData, idx) {

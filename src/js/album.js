@@ -344,16 +344,7 @@ export class AlbumPage {
     };
     row.addEventListener("scroll", update, { passive: true });
     requestAnimationFrame(update);
-    // Molette verticale = défilement horizontal, pour la souris classique.
-    row.addEventListener("wheel", (e) => {
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && row.scrollWidth > row.clientWidth) {
-        const atEdge = (e.deltaY < 0 && row.scrollLeft <= 0) || (e.deltaY > 0 && row.scrollLeft + row.clientWidth >= row.scrollWidth - 1);
-        if (!atEdge) {
-          e.preventDefault();
-          row.scrollBy({ left: e.deltaY });
-        }
-      }
-    }, { passive: false });
+    // La molette fait défiler la page, pas la rangée (flèches, pavé tactile ou Maj + molette pour avancer).
     sec.append(head, row);
     return sec;
   }

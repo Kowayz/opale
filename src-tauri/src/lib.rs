@@ -302,6 +302,19 @@ const CALLBACK_PAGE: &str = r#"<!doctype html><html lang="fr"><head><meta charse
 <style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}</style>
 </head><body><div><h2>Connexion réussie</h2><p>Tu peux fermer cet onglet et revenir à Opale.</p></div></body></html>"#;
 
+#[cfg(windows)]
+mod thumbbar;
+mod claude;
+
+/// Boutons de l'aperçu dans la barre des tâches : état lecture / pause et « J'aime ».
+#[tauri::command]
+fn thumb_state(app: tauri::AppHandle, playing: bool, liked: Option<bool>) {
+    #[cfg(windows)]
+    thumbbar::set_state(&app, playing, liked);
+    #[cfg(not(windows))]
+    let _ = (app, playing, liked);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -318,8 +331,18 @@ pub fn run() {
             hide_spotify,
             watch_hide_spotify,
             show_spotify,
-            quit_spotify
+            quit_spotify,
+            thumb_state,
+            claude::claude_key_set,
+            claude::claude_key_status,
+            claude::claude_key_hint,
+            claude::claude_ask
         ])
+        .setup(|app| {
+            #[cfg(windows)]
+            thumbbar::install(app.handle());
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

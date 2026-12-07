@@ -27,7 +27,7 @@ const KEYS = ["access_token", "refresh_token", "expires_at", "scopes"];
 
 // Client ID de ton app « Spotify for Developers ». Ce n'est pas un secret (contrairement au Client secret) :
 // il est intégré à l'appli pour ne plus jamais avoir à le taper.
-const DEFAULT_CLIENT_ID = "15d8b3a1617f48f2945f73f95f13095d";
+export const DEFAULT_CLIENT_ID = "15d8b3a1617f48f2945f73f95f13095d";
 
 export const session = {
   get clientId() { return localStorage.getItem("client_id") || DEFAULT_CLIENT_ID; },

@@ -1,20 +1,35 @@
 // Opale — interface principale.
 
-import { session, login, PLAYLIST_EDIT_SCOPES, LIKE_SCOPES } from "./auth.js";
+import { session, login, PLAYLIST_EDIT_SCOPES, LIKE_SCOPES, DEFAULT_CLIENT_ID } from "./auth.js";
+import { KeyGuide } from "./keyguide.js";
 import * as sp from "./api.js";
 import { applyCoverTheme } from "./theme.js";
 import { DesktopEngine, WebEngine } from "./engines.js";
-import { CoverBackground } from "./background.js";
+import { CoverBackground, STYLES as BG_STYLES } from "./background.js";
 import { LyricsView } from "./lyrics.js";
 import { SmartShuffle } from "./smart.js";
 import { QueueOverlay } from "./queue-edit.js";
 import { AlbumPage } from "./album.js";
 import { SearchPage } from "./search.js";
+import { ForYou, resolveFresh, greeting } from "./foryou.js";
+import { RadarStation } from "./radar.js";
+import { ListenStats, StatsPage } from "./stats.js";
+import { taste } from "./taste.js";
+import { plIndex } from "./plindex.js";
+import { djLog } from "./djlog.js";
+import { ai } from "./ai.js";
+import { AiPanel } from "./aipanel.js";
+import { AsciiTheme, THEMES as UI_THEMES, currentTheme } from "./ascii.js";
 
 const $ = (id) => document.getElementById(id);
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 const { invoke } = window.__TAURI__.core;
 const background = new CoverBackground($("bg-canvas"));
+// Le nouveau fond s'ouvre depuis la pochette : on lui donne son centre à l'écran.
+background.anchor = () => {
+  const r = $("cover")?.getBoundingClientRect();
+  return r?.width ? [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight] : [0.5, 0.45];
+};
 
 // Playlist spéciale du DJ Spotify.
 const DJ_URI = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
@@ -44,6 +59,7 @@ const overlay = new QueueOverlay({
   // Un titre vient d'être envoyé à Spotify : on relit la vraie file.
   onQueued: () => scheduleQueueRefresh(400),
   onSent: (ins) => ins.kind === "smart" && smart.remember(ins.track.uri),
+  onOrphans: (uris) => addOrphans(uris),
   onError: (e) => {
     console.warn("file d'attente", e);
     notifyError(e, "La file n'a pas pu être modifiée");
@@ -57,7 +73,17 @@ const smart = new SmartShuffle({
 
 /** Ligne au-dessus du titre : d'où vient ce qui joue. */
 function contextLine(state, track) {
-  if (smart.isSuggestion(track?.uri)) return "Suggestion de l'aléatoire intelligent";
+  if (radar.has(track?.uri)) {
+    const pl = plIndex.playlistOf(track.uri);
+    if (pl) return `Radar Opale · dans ta playlist « ${pl} »`;
+    if (radar.isFamiliar(track.uri)) return "Radar Opale · un de tes favoris";
+    const why = radar.reasons.get(track.uri);
+    return why ? `Radar Opale · ${why}` : "Radar Opale · découverte";
+  }
+  if (smart.isSuggestion(track?.uri)) {
+    const pl = plIndex.playlistOf(track.uri);
+    return pl ? `Aléatoire intelligent · dans ta playlist « ${pl} »` : "Suggestion de l'aléatoire intelligent";
+  }
   // Nom vide ou sans lettre (ex. une playlist nommée « – ») : on affiche plutôt l'album.
   const name = state.context?.metadata?.name?.trim();
   if (name && /[\p{L}\p{N}]/u.test(name)) return `Lecture depuis ${name}`;
@@ -174,7 +200,9 @@ function notifyError(e, title) {
 
 /** Met à jour le dessin d'un curseur (seek ou volume) : ratio entre 0 et 1. */
 function setRange(input, ratio) {
-  input.parentElement.style.setProperty("--p", Math.max(0, Math.min(1, ratio)).toFixed(5));
+  const p = Math.max(0, Math.min(1, ratio)).toFixed(5);
+  input.parentElement.style.setProperty("--p", p);
+  if (input.id === "seek") $("amb-prog").style.setProperty("--p", p); // fine barre du mode ambiance
 }
 
 // ---------- Fenêtre ----------
@@ -182,6 +210,54 @@ function setRange(input, ratio) {
 $("win-min").addEventListener("click", () => appWindow.minimize());
 $("win-max").addEventListener("click", () => appWindow.toggleMaximize());
 $("win-close").addEventListener("click", () => appWindow.close());
+
+// ---------- Plein écran « ambiance » ----------
+// En plein écran (F ou F11), dès que la souris ne bouge plus, tout s'efface : il ne reste que le fond vivant,
+// la pochette et le titre, avec une fine barre de progression. Un mouvement de souris fait tout revenir.
+
+const AMBIENT_DELAY = 4000;
+let ambientTimer = 0;
+let lastPointer = null;
+
+async function setFullscreen(on) {
+  try {
+    await appWindow.setFullscreen(on);
+  } catch (e) {
+    console.warn("Opale : plein écran", e);
+    return;
+  }
+  document.body.classList.toggle("fullscreen", on);
+  $("fs-icon").setAttribute("href", on ? "#i-shrink" : "#i-expand");
+  $("fs-btn").title = on ? "Quitter le plein écran (Échap)" : "Plein écran ambiance (F)";
+  wakeAmbient();
+}
+const isFullscreen = () => document.body.classList.contains("fullscreen");
+const toggleFullscreen = () => setFullscreen(!isFullscreen());
+$("fs-btn").addEventListener("click", toggleFullscreen);
+
+function ambientAllowed() {
+  if (!isFullscreen() || $("now").hidden) return false;
+  const b = document.body.classList;
+  if (b.contains("search-open") || b.contains("album-open") || b.contains("stats-open") || b.contains("queue-dragging")) return false;
+  // Souris sur un panneau, ou un menu ouvert : on laisse tout affiché.
+  return !document.querySelector(".sidebar:hover, .dock:hover, .titlebar:hover, #account-menu:not([hidden]), #like-pop:not([hidden]), .key-guide:not([hidden])");
+}
+function wakeAmbient() {
+  document.body.classList.remove("ambient");
+  clearTimeout(ambientTimer);
+  if (!isFullscreen()) return;
+  ambientTimer = setTimeout(function tryAmbient() {
+    if (ambientAllowed()) document.body.classList.add("ambient");
+    else if (isFullscreen()) ambientTimer = setTimeout(tryAmbient, AMBIENT_DELAY);
+  }, AMBIENT_DELAY);
+}
+document.addEventListener("pointermove", (e) => {
+  // Un tout petit glissement (souris effleurée, table qui bouge) ne fait pas tout réapparaître.
+  if (lastPointer && document.body.classList.contains("ambient") && Math.hypot(e.screenX - lastPointer[0], e.screenY - lastPointer[1]) < 12) return;
+  lastPointer = [e.screenX, e.screenY];
+  wakeAmbient();
+});
+for (const ev of ["pointerdown", "wheel", "keydown"]) document.addEventListener(ev, wakeAmbient, { passive: true });
 // En fermant Opale (bouton ou Alt+F4) : pause + fermeture de l'appli Spotify qu'Opale avait lancée,
 // pour qu'il ne reste rien de caché qui tourne.
 appWindow.onCloseRequested(async () => {
@@ -193,14 +269,12 @@ appWindow.onCloseRequested(async () => {
 function showLogin(message = "") {
   S.engine?.stop?.();
   finishBoot({ instant: true });
+  ascii.onStopped(); // l'écran de connexion reste celui du thème Verre
   $("app").hidden = true;
   $("account").hidden = true;
   $("toggle-sidebar").hidden = true;
   $("search-bar").hidden = true;
   $("login").hidden = false;
-  $("client-id").value = session.clientId;
-  // Client ID déjà connu : un seul bouton. Sinon on ouvre directement les réglages avancés.
-  $("login-advanced").open = !session.clientId;
   const back = !!localStorage.getItem("client_id");
   $("login-title").textContent = back ? "Content de te revoir" : "Bienvenue sur Opale";
   $("login-sub").textContent = back ? "Reconnecte ton compte Spotify en un clic." : "Un clic, et ta musique est là.";
@@ -208,11 +282,7 @@ function showLogin(message = "") {
 }
 
 async function onLoginClick() {
-  const clientId = $("client-id").value.trim() || session.clientId;
-  if (!clientId) {
-    $("login-advanced").open = true;
-    return ($("login-msg").textContent = "Colle ton Client ID dans les réglages avancés.");
-  }
+  const clientId = session.clientId;
   $("login-btn").textContent = "Relancer la connexion";
   $("login-msg").textContent =
     "Valide dans ton navigateur (immédiat si tu y es déjà connecté à Spotify). Si Spotify affiche une erreur, ferme l'onglet et reclique ici.";
@@ -226,15 +296,24 @@ async function onLoginClick() {
 }
 
 $("login-btn").addEventListener("click", onLoginClick);
-$("client-id").addEventListener("keydown", (e) => e.key === "Enter" && onLoginClick());
-$("open-dashboard").addEventListener("click", () =>
-  window.__TAURI__.opener.openUrl("https://developer.spotify.com/dashboard").catch((e) => notifyError(e, "Impossible d'ouvrir le navigateur")),
-);
-$("copy-redirect").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($("redirect-uri").textContent).catch(() => {});
-  $("copy-redirect").textContent = "Copié ✓";
-  setTimeout(() => ($("copy-redirect").textContent = "Copier"), 1600);
+
+// « Ta clé Spotify » : chacun peut utiliser sa propre appli Spotify (pas d'invitation, pas de quota partagé).
+const keyGuide = new KeyGuide($("key-guide"), {
+  openUrl: (url) => window.__TAURI__.opener.openUrl(url).catch((e) => notifyError(e, "Impossible d'ouvrir le navigateur")),
+  onLogin: async (clientId) => {
+    // Nouvelle clé = nouvelle connexion Spotify ; si elle réussit, on repart proprement avec elle.
+    if (await login(clientId)) S.started ? location.reload() : startApp();
+  },
 });
+$("login-key").addEventListener("click", () => keyGuide.open());
+$("menu-key").addEventListener("click", () => {
+  $("account-menu").hidden = true;
+  keyGuide.open();
+});
+function renderKeyKind() {
+  $("menu-key-kind").textContent = session.clientId === DEFAULT_CLIENT_ID ? "partagée" : "perso";
+}
+renderKeyKind();
 
 function logout() {
   S.engine?.stop?.();
@@ -291,10 +370,13 @@ function finishBoot({ instant = false } = {}) {
 // Si oui, une bulle « Mettre à jour » apparaît à gauche de la photo de profil.
 
 let pendingUpdate = null;
+let lastUpdateCheck = 0;
 async function checkForUpdate() {
+  lastUpdateCheck = Date.now();
   const updater = window.__TAURI__?.updater;
   if (!updater) return;
   try {
+    if (pendingUpdate) return; // déjà annoncée
     const update = await updater.check();
     if (!update) return;
     pendingUpdate = update;
@@ -356,9 +438,12 @@ function startApp() {
   renderHistory();
   showBoot();
   setTimeout(checkForUpdate, 5000); // vérifie s'il y a une nouvelle version, sans ralentir le démarrage
+  setInterval(checkForUpdate, 20 * 60 * 1000); // puis toutes les 20 min, si Opale reste ouverte longtemps
+  window.addEventListener("focus", () => { if (Date.now() - lastUpdateCheck > 5 * 60 * 1000) checkForUpdate(); });
   loadProfile();
   loadLibrary();
   startEngine();
+  ascii.onStarted(); // thème ASCII choisi : il prend la fenêtre (sous l'écran de démarrage)
 }
 
 function startEngine() {
@@ -367,11 +452,21 @@ function startEngine() {
     onState: render,
     onError: onEngineError,
     onStep: bootStep,
-    onWaiting: (msg) => {
+    onWaiting: (msg, { quota = false } = {}) => {
       $("idle-where").textContent = msg;
-      if (S.booting) setBootCaption("En attente de connexion");
+      if (S.booting) setBootCaption(quota ? "Spotify est très sollicité, ça arrive" : "En attente de connexion");
+      if (quota && !S.quotaToast) {
+        S.quotaToast = true;
+        toast("Spotify fait patienter Opale", 9000, {
+          detail: "Trop de demandes envoyées avec la même clé d'appli. Opale réessaie tout seul, ça se débloque en général d'ici peu.",
+          icon: "clock",
+        });
+      }
     },
-    onNotice: (msg) => toast("Spotify relancé", 5000, { detail: msg.replace(/^.*?: /, ""), icon: "device" }),
+    onNotice: (msg, { connected = false } = {}) =>
+      connected
+        ? toast("C'est bon !", 3500, { detail: msg, icon: "check" })
+        : toast("Spotify relancé", 5000, { detail: msg.replace(/^.*?: /, ""), icon: "device" }),
     contextName,
   };
   const hq = soundMode() === "hq";
@@ -389,7 +484,7 @@ function onReady() {
 }
 
 /** err : une erreur (objet) ou un message déjà rédigé en français. */
-function onEngineError(err, { auth = false, fatal = false } = {}) {
+function onEngineError(err, { auth = false, fatal = false, waiting = false } = {}) {
   // N'arrive que si Spotify refuse vraiment la connexion (même après renouvellement du jeton).
   if (auth) {
     session.clear();
@@ -397,6 +492,14 @@ function onEngineError(err, { auth = false, fatal = false } = {}) {
   }
   if (fatal) finishBoot();
   const message = typeof err === "string" ? err : err?.message ?? String(err);
+  if (waiting) {
+    // Pas une panne : Spotify est juste lent à démarrer, Opale attend et se connectera tout seul.
+    $("idle-where").textContent = message;
+    return toast("L'appli Spotify se fait attendre", 8000, {
+      detail: "Opale continue d'attendre et se connecte tout seul dès qu'elle est prête.",
+      icon: "clock",
+    });
+  }
   if (fatal && soundMode() === "hq") {
     $("idle-where").textContent = message;
     return toast("L'appli Spotify ne répond pas", 10000, {
@@ -491,8 +594,12 @@ function progressLoop() {
   if (!S.state || S.clock?.paused || $("dock").hidden) {
     setTimeout(() => requestAnimationFrame(progressLoop), 250);
     if (!S.state || S.seeking || $("dock").hidden) return;
-  } else {
+  } else if (S.seeking) {
     requestAnimationFrame(progressLoop);
+  } else {
+    // La barre avance de quelques pixels par seconde : 20 mises à jour par seconde suffisent largement,
+    // et la fenêtre n'a pas à être redessinée 60 fois par seconde.
+    setTimeout(() => requestAnimationFrame(progressLoop), 45);
   }
   if (S.seeking) return;
   const dur = S.clock?.duration || 0;
@@ -558,6 +665,7 @@ function render(state, pb) {
     if (pb !== undefined) setIdleText(pb);
     else if (!wasIdle) refreshIdle();
     if (!wasIdle) { S.trackId = null; renderQueue(null); }
+    ascii.onState(null);
     return;
   }
 
@@ -566,7 +674,7 @@ function render(state, pb) {
   $("now").hidden = false;
   $("dock").hidden = false;
   document.body.classList.toggle("playing", !state.paused);
-  background.setPlaying(!state.paused);
+  background.setPlaying(!state.paused && !ascii.active); // fond Verre caché par le thème ASCII : il s'arrête
   syncClock(state, track?.id);
 
   // Infos du titre
@@ -589,6 +697,7 @@ function render(state, pb) {
   }
 
   // Commandes
+  syncThumb();
   const icon = state.paused ? "#i-play" : "#i-pause";
   if ($("play-icon").getAttribute("href") !== icon) {
     $("play-icon").setAttribute("href", icon);
@@ -612,6 +721,17 @@ function render(state, pb) {
 
   // Autre playlist / album : les modifications de la file d'avant ne s'appliquent plus.
   overlay.setContext(state.context?.uri ?? null);
+  // DJ de Spotify : Opale le laisse faire (ajouter quoi que ce soit à la file arrêterait le DJ).
+  const dj = state.context?.uri === DJ_URI;
+  if (dj !== !!S.isDJ) {
+    S.isDJ = dj;
+    overlay.setPaused(dj);
+    showMoodActions();
+    if (dj) {
+      radar.stop();
+      if (smart.on) toast("Le DJ a la main", 4000, { detail: "L'aléatoire intelligent fait une pause pendant le DJ, il reprend juste après.", icon: "dj" });
+    }
+  }
 
   // Le prochain titre a été retiré de la file : on relit l'état pile après la fin du titre en cours
   // pour le sauter aussitôt (minuteur classique : ça marche aussi fenêtre réduite).
@@ -621,13 +741,44 @@ function render(state, pb) {
   }
 
   // Changement de titre : on rafraîchit la file et les infos système.
+  // Temps réellement joué du titre en cours (pour tes stats) : on additionne le temps passé en lecture.
+  const now = Date.now();
+  if (S.statLast && !S.statPaused) S.playedMs = (S.playedMs ?? 0) + Math.min(now - S.statLast, 5000);
+  S.statLast = now;
+  S.statPaused = !!state.paused;
+
+  let prevListen = null;
+  if (S.engine) S.engine.fast = !!S.isDJ || document.body.classList.contains("lyrics-on");
+
   if (track?.id !== S.trackId) {
+    // Un titre qu'Opale avait envoyé et qui ne sert plus : on passe au suivant sans attendre.
+    if (track?.uri && isOrphan(track.uri) && !S.skipping) {
+      S.orphans.delete(track.uri);
+      S.engine.next();
+      return;
+    }
+    if (S.statCard && S.statCard.uri !== track?.uri) {
+      // Écoute terminée : comptée dans tes stats, et ce que ton « passer » dit de tes goûts.
+      if (!S.statCounted) listenStats.record(S.statCard, S.playedMs ?? 0);
+      taste.record(S.statCard, S.playedMs ?? 0, S.statDur ?? 0);
+      // Joué par le DJ de Spotify : on retient le son et ta réaction (signal précieux pour le Radar et Claude).
+      if (S.statDJ) djLog.record(S.statCard, S.playedMs ?? 0, S.statDur ?? 0);
+      prevListen = { uri: S.statCard.uri, listened: S.playedMs ?? 0, duration: S.statDur ?? 0 };
+    }
+    S.statCard = ListenStats.card(track);
+    S.statDJ = state.context?.uri === DJ_URI;
+    S.statDur = state.duration ?? 0;
+    S.statCounted = false;
+    S.playedMs = 0;
     S.trackId = track?.id;
     // Titre retiré de la file par toi : on le saute tout de suite (sauf pendant un saut en rafale).
     if (!S.skipping && overlay.onTrack(track?.uri) === "skip") {
       S.engine.next();
       return;
     }
+    radar.onTrack(track, prevListen, state.context?.uri ?? null);
+    showMoodActions();
+    rememberSpotifyMix(track, state);
     if (S.currentEntry && S.currentEntry.uri !== track?.uri) pushHistory(S.currentEntry);
     S.currentEntry = track?.uri ? historyEntry(track, state) : null;
     S.scrollToNow = true;
@@ -642,8 +793,6 @@ function render(state, pb) {
     albumPage.highlight(track?.uri);
     refreshLiked(track?.id);
     searchPage.highlight(track?.uri);
-    // Recherche ouverte mais vide (rien à regarder) : on la referme pour montrer la pochette du nouveau titre.
-    if (searchPage.isOpen && !$("search-input").value.trim()) closeSearch();
     lyrics.setTrack(track && {
       id: track.id ?? `${track.name}|${track.artists?.[0]?.name}`,
       name: track.name,
@@ -653,6 +802,7 @@ function render(state, pb) {
     });
   }
   highlightCurrentPlaylist();
+  ascii.onState(state);
 }
 
 function swapCover(url) {
@@ -709,9 +859,14 @@ async function loadQueue() {
       S.scrollToNow = false;
       requestAnimationFrame(() => scrollQueueToNow());
     }
-    smart.update(data);
+    // Pendant le DJ ou le Radar, l'aléatoire intelligent ne glisse rien (ils ont leur propre sélection).
+    if (!S.isDJ && !radar.active) smart.update(data);
+    radar.syncQueue(data);
+    S.queueRetries = 0;
   } catch (e) {
     console.warn("queue", e);
+    // Spotify fait patienter / réseau coupé : on réessaie un peu plus tard (3 fois au plus d'affilée).
+    if ((S.queueRetries = (S.queueRetries ?? 0) + 1) <= 3) scheduleQueueRefresh(Math.max(4000, sp.rateLimitWait() + 500));
   }
 }
 
@@ -723,6 +878,7 @@ function itemInfo(item) {
     dur: item?.duration_ms,
     suggested: smart.isSuggestion(item?.uri),
     albumUri: item?.album?.uri,
+    playlist: item?.uri ? plIndex.playlistOf(item.uri) : null,
   };
 }
 
@@ -743,7 +899,11 @@ const titleEl = (i) => el("span", { className: "t1", textContent: i.name });
 
 /** Artiste, précédé d'une étiquette « ✦ Suggestion » si l'aléatoire intelligent a ajouté le titre. */
 function subEl(i) {
-  return el("span", { className: "t2" }, i.suggested ? el("span", { className: "tag" }, icon("sparkle"), "Suggestion") : null, i.sub);
+  // Déjà dans une de tes playlists : on le dit, plutôt que « Suggestion ».
+  const tag = i.suggested && i.playlist
+    ? el("span", { className: "tag pl", title: `Dans ta playlist « ${i.playlist} »` }, icon("queue-add"), i.playlist)
+    : i.suggested ? el("span", { className: "tag" }, icon("sparkle"), "Suggestion") : null;
+  return el("span", { className: "t2" }, tag, i.sub);
 }
 
 function thumbEl(src) {
@@ -789,18 +949,22 @@ function renderQueue(data, animate = true) {
   }
 
   // La file de Spotify, avec tes déplacements / retraits et les suggestions prévues (voir queue-edit.js).
-  const entries = overlay.view(data).entries.slice(0, 40);
+  const entries = overlay.view(data).entries.filter((e) => !isOrphan(e.track.uri)).slice(0, 40);
   S.queueEntries = entries;
+  ascii.onQueue(current, entries.map((e) => ({
+    track: e.track,
+    suggested: e.kind === "smart" || e.kind === "radar" || smart.isSuggestion(e.track?.uri),
+  })));
 
   $("queue-empty").hidden = entries.length > 0;
   entries.forEach((entry, idx) => {
     const i = itemInfo(entry.track);
-    if (entry.kind === "smart") i.suggested = true;
+    if (entry.kind === "smart" || entry.kind === "radar") i.suggested = true;
     const pending = !!entry.insert; // prévu par Opale, pas encore envoyé à Spotify
     const more = el("button", { className: "row-more", title: "Plus d'options" }, icon("more"));
     const row = el("div", {
       // Seules les suggestions prévues ont le fond teinté ; un titre que tu as déplacé reste normal.
-      className: `row${i.suggested ? " suggested" : ""}${pending && entry.kind === "smart" ? " planned" : ""}`,
+      className: `row${i.suggested ? " suggested" : ""}${pending && (entry.kind === "smart" || entry.kind === "radar") ? " planned" : ""}`,
       tabIndex: 0,
     },
       el("span", { className: "num" }, el("span", { className: "n", textContent: idx + 1 }), icon("grip")),
@@ -858,9 +1022,12 @@ function queueMoreButton(uri) {
   return b;
 }
 
-// ---------- Réorganiser la file : maintenir puis glisser ----------
+// ---------- Réorganiser la file : attraper et glisser ----------
+// À la souris : on attrape un titre et on le bouge, le déplacement démarre après quelques pixels
+// (un simple clic lance toujours le titre). Au doigt : petit appui, pour ne pas gêner le défilement.
 
-const LONG_PRESS_MS = 320;
+const LONG_PRESS_MS = 260;
+const DRAG_START_PX = 5;
 let drag = null;
 let suppressClick = false;
 
@@ -869,7 +1036,8 @@ function setupRowDrag(row, idx) {
     if (e.button !== 0 || drag || e.target.closest(".row-more, .thumb.clickable")) return;
     const sx = e.clientX;
     const sy = e.clientY;
-    row.classList.add("pressing");
+    const mouse = e.pointerType === "mouse";
+    if (!mouse) row.classList.add("pressing");
     const stop = () => {
       clearTimeout(timer);
       row.classList.remove("pressing");
@@ -877,9 +1045,21 @@ function setupRowDrag(row, idx) {
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
     };
-    // Si on bouge avant la fin de l'appui, c'est un défilement ou un clic raté : pas de déplacement.
-    const move = (ev) => Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8 && stop();
-    const timer = setTimeout(() => {
+    const move = (ev) => {
+      const dist = Math.hypot(ev.clientX - sx, ev.clientY - sy);
+      if (mouse) {
+        // Souris : dès qu'on tire un peu, la ligne suit (elle part de là où on l'a attrapée).
+        if (dist > DRAG_START_PX && row.isConnected) {
+          stop();
+          startDrag(row, idx, sy);
+          drag.y = ev.clientY;
+          updateDrag();
+        }
+      } else if (dist > 8) {
+        stop(); // doigt qui bouge avant la fin de l'appui : c'est un défilement
+      }
+    };
+    const timer = mouse ? 0 : setTimeout(() => {
       stop();
       // La ligne a pu être redessinée entre-temps : on ne déplace que si elle est toujours là.
       if (row.isConnected) startDrag(row, idx, sy);
@@ -951,7 +1131,11 @@ function endDrag() {
   // Le clic qui suit le relâchement ne doit pas lancer le titre.
   suppressClick = true;
   setTimeout(() => (suppressClick = false), 0);
-  if (d.to !== d.from && S.renderedQueue) {
+  if (d.to !== d.from && S.renderedQueue && S.isDJ) {
+    d.lis.forEach((li) => (li.style.transform = ""));
+    d.li.classList.remove("dragging");
+    toast("Pendant le DJ, c'est lui qui choisit l'ordre", 3500, { detail: "Réorganiser la file mettrait fin au DJ.", icon: "dj" });
+  } else if (d.to !== d.from && S.renderedQueue) {
     overlay.move(S.renderedQueue, d.from, d.to); // redessine la file
   } else {
     d.lis.forEach((li) => (li.style.transform = ""));
@@ -1008,6 +1192,10 @@ function openRowMenu(x, y, entry, idx) {
     closeRowMenu();
     const i = locate();
     if (i >= 0) overlay.remove(S.renderedQueue, i);
+  }));
+  items.push(menuItem("playlist-add", "Ajouter à une playlist", () => {
+    closeRowMenu();
+    openLikePop(t, false);
   }));
   const playlist = !entry.insert && entry.kind !== "smart" && editablePlaylist();
   if (playlist) {
@@ -1078,11 +1266,17 @@ function historyEntry(track, state) {
     sub: track.artists?.map((a) => a.name).join(", ") ?? "",
     img: sp.pickImage(track.album?.images, 64),
     albumUri: track.album?.uri ?? null,
+    albumName: track.album?.name ?? "",
+    artistName: track.artists?.find((a) => a.uri === state.context?.uri)?.name ?? "",
     ctx: state.context?.uri ?? null,
     dur: state.duration ?? 0,
     at: Date.now(),
   };
 }
+
+// Tes stats : comptées par Opale, en partant de l'historique de ce que tu as déjà écouté ici.
+const listenStats = new ListenStats();
+listenStats.seedFromHistory(S.history);
 
 function pushHistory(entry) {
   if (!entry?.uri) return;
@@ -1101,11 +1295,21 @@ function ago(at) {
   return h < 24 ? `il y a ${h} h` : `il y a ${Math.round(h / 24)} j`;
 }
 
+// On ne montre que les derniers titres écoutés (les prochains restent la priorité) ;
+// « Voir tout » déplie le reste de l'historique.
+const HISTORY_PEEK = 3;
+S.historyOpen = false;
+
 function renderHistory() {
   const list = $("history-list");
   list.replaceChildren();
   $("history").hidden = !S.history.length;
-  for (const e of S.history) {
+  const hiddenCount = Math.max(0, S.history.length - HISTORY_PEEK);
+  const more = $("history-more");
+  more.hidden = hiddenCount === 0;
+  more.textContent = S.historyOpen ? "Réduire" : `Voir tout (${S.history.length})`;
+  const shown = S.historyOpen ? S.history : S.history.slice(-HISTORY_PEEK);
+  for (const e of shown) {
     const row = el("div", { className: "row", tabIndex: 0, title: "Réécouter" },
       el("span", { className: "num" }, icon("history")),
       albumThumb({ thumb: e.img, albumUri: e.albumUri }),
@@ -1121,18 +1325,42 @@ function renderHistory() {
   }
 }
 
+$("history-more").addEventListener("click", () => {
+  const panel = $("tab-queue");
+  const before = panel.scrollHeight;
+  S.historyOpen = !S.historyOpen;
+  renderHistory();
+  if (S.historyOpen) {
+    // Les titres ajoutés apparaissent au-dessus : on garde la vue en place, puis on remonte doucement.
+    panel.scrollTop += panel.scrollHeight - before;
+    requestAnimationFrame(() => panel.scrollTo({ top: Math.max(0, offsetIn(panel, $("history")) - 6), behavior: "smooth" }));
+  } else {
+    scrollQueueToNow();
+  }
+});
+
 $("history-clear").addEventListener("click", () => {
   S.history = [];
   localStorage.removeItem("history");
   renderHistory();
 });
 
-/** Garde le titre en cours en haut de la liste : l'historique reste au-dessus, on y remonte en défilant. */
+/**
+ * Cale la liste sur le titre en cours, avec juste le dernier titre écouté qui dépasse au-dessus
+ * (pour savoir d'où on vient) : les prochains titres prennent le reste de la place.
+ */
 function scrollQueueToNow(smooth = true) {
   const panel = $("tab-queue");
   const label = panel.querySelector(".now-label");
   if (!label || panel.hidden) return;
-  panel.scrollTo({ top: Math.max(0, label.offsetTop - 6), behavior: smooth ? "smooth" : "auto" });
+  const lastPlayed = $("history-list").lastElementChild;
+  const target = lastPlayed && !$("history").hidden ? lastPlayed : label;
+  panel.scrollTo({ top: Math.max(0, offsetIn(panel, target) - 8), behavior: smooth ? "smooth" : "auto" });
+}
+
+/** Position d'un élément dans une zone qui défile (indépendante de la mise en page des parents). */
+function offsetIn(scroller, node) {
+  return scroller.scrollTop + node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
 }
 
 // Spotify n'a pas de commande « sauter au n-ième titre » : on enchaîne les « suivant ».
@@ -1156,6 +1384,8 @@ async function loadLibrary() {
     S.playlists = playlists;
     S.likedTotal = liked;
     renderLibrary();
+    // Contenu de tes playlists (en douceur, seulement ce qui a changé), pour reconnaître tes sons.
+    setTimeout(() => plIndex.refresh(S.playlists).catch(() => {}), 20000);
   } catch (e) {
     if (e?.status === 401) onEngineError(e.message, { auth: true });
     else if (e?.status === 0) setTimeout(loadLibrary, 4000); // pas encore d'internet : on réessaie
@@ -1214,6 +1444,7 @@ function renderLibrary() {  const filter = $("pl-filter").value.trim().toLowerCa
     });
 
   highlightCurrentPlaylist();
+  ascii.onLibrary(S.playlists, S.likedTotal, S.userId);
 }
 
 function highlightCurrentPlaylist() {
@@ -1226,6 +1457,9 @@ function highlightCurrentPlaylist() {
 async function playUri(uri, label, fromTrackUri) {
   if (!requirePlayer()) return;
   S.engine.activate();
+  radar.stop(); // tu lances autre chose (playlist, album, DJ…) : le Radar s'arrête
+  S.orphans.delete(uri);
+  if (fromTrackUri) S.orphans.delete(fromTrackUri);
   try {
     await sp.playContext(S.engine.deviceId, uri, fromTrackUri);
     S.engine.pollSoon();
@@ -1273,48 +1507,329 @@ function showArtistLinks(track) {
 }
 $("track").addEventListener("click", () => $("track").dataset.id && albumPage.openTrack($("track").dataset.id));
 
+// ---------- Boutons dans l'aperçu de la barre des tâches (survol de l'icône d'Opale) ----------
+
+let thumbKey = "";
+/** Envoie à Windows l'état lecture / pause et « J'aime » (seulement quand il change). */
+function syncThumb() {
+  const playing = !!S.state && !S.state.paused;
+  const liked = S.liked ?? null;
+  const key = `${playing}|${liked}`;
+  if (key === thumbKey) return;
+  thumbKey = key;
+  invoke("thumb_state", { playing, liked }).catch(() => {});
+}
+window.__TAURI__.event.listen("thumb", ({ payload }) => {
+  if (payload === "play") togglePlay();
+  else if (payload === "prev") $("prev").click();
+  else if (payload === "next") $("next").click();
+  else if (payload === "like" && !$("like-btn").hidden) $("like-btn").click();
+});
+
+// ---------- Ambiance du Radar : « Plus comme ça » / « Pas mon mood » ----------
+
+function showMoodActions() {
+  const uri = S.state?.track_window?.current_track?.uri;
+  $("mood-actions").hidden = !radar.has(uri);
+  $("dj-actions").hidden = !S.isDJ;
+}
+// DJ : « Choisis pour moi » relance le DJ, qui prépare une nouvelle sélection (Spotify n'ouvre pas
+// son bouton officiel aux applis extérieures : on relance donc le DJ lui-même).
+$("dj-switch").addEventListener("click", async () => {
+  const b = $("dj-switch");
+  if (b.classList.contains("busy")) return;
+  b.classList.add("busy");
+  toast("Le DJ prépare une nouvelle sélection…", 3000, { icon: "dj" });
+  try {
+    await playUri(DJ_URI, "le DJ");
+  } finally {
+    setTimeout(() => b.classList.remove("busy"), 2500);
+  }
+});
+$("mood-more").addEventListener("click", async () => {
+  const uri = S.state?.track_window?.current_track?.uri;
+  if (!radar.has(uri)) return;
+  burst($("mood-more"));
+  toast("Noté : plus de sons dans cette ambiance", 2500, { detail: "Les prochains titres vont dans ce sens.", icon: "sparkle" });
+  await radar.moreLikeThis(uri);
+  scheduleQueueRefresh(1500);
+});
+$("mood-less").addEventListener("click", async () => {
+  const uri = S.state?.track_window?.current_track?.uri;
+  const b = $("mood-less");
+  if (!radar.has(uri) || b.classList.contains("busy")) return;
+  b.classList.add("busy");
+  toast("On change d'ambiance…", 2500, { icon: "sparkle" });
+  try {
+    const switched = await radar.notMyMood(uri);
+    if (!switched) S.engine.next(); // pas de nouveau paquet tout de suite : on passe quand même le titre
+    toast(radar.lastSwitch ? "Nouvelle ambiance" : "On s'éloigne de ce style", 4000, {
+      detail: radar.lastSwitch ? `Le Radar passe à : ${radar.lastSwitch}.` : "Tu écoutes surtout ce style : le Radar va chercher plus loin autour.",
+      icon: "sparkle",
+    });
+    S.engine.pollSoon?.();
+    scheduleQueueRefresh(1200);
+  } catch (e) {
+    notifyError(e, "Le Radar n'a pas pu changer d'ambiance");
+  } finally {
+    b.classList.remove("busy");
+  }
+});
+function burst(node) {
+  node.classList.remove("burst");
+  void node.offsetWidth;
+  node.classList.add("burst");
+}
+
 /** Cœur : plein si le titre est dans tes Titres likés. */
 function showLiked(liked) {
   S.liked = liked;
+  syncThumb();
   const b = $("like-btn");
   b.hidden = liked === null;
+  $("addpl-btn").hidden = liked === null;
   b.classList.toggle("on", !!liked);
   $("like-icon").setAttribute("href", liked ? "#i-heart" : "#i-heart-line");
   b.title = liked ? "Retirer de tes Titres likés" : "Ajouter à tes Titres likés";
 }
 
+// Ce qu'on sait déjà de tes likes (réponses de Spotify + tes Titres likés récents) : le cœur s'affiche
+// tout de suite, et une erreur réseau (ou Spotify qui fait patienter) n'affiche plus « pas liké » à tort.
+const LIKED_KEY = "likedCache";
+const likedCache = (() => {
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(LIKED_KEY) || "{}")));
+  } catch {
+    return new Map();
+  }
+})();
+let likedSaveTimer = 0;
+function rememberLiked(id, liked) {
+  if (!id) return;
+  likedCache.delete(id);
+  likedCache.set(id, !!liked);
+  clearTimeout(likedSaveTimer);
+  likedSaveTimer = setTimeout(() => {
+    const entries = [...likedCache.entries()].slice(-3000);
+    localStorage.setItem(LIKED_KEY, JSON.stringify(Object.fromEntries(entries)));
+  }, 1000);
+}
+function likedKnown(id) {
+  if (likedCache.has(id)) return likedCache.get(id);
+  if (forYou.likedTracks().some((t) => t.u === `spotify:track:${id}`)) return true;
+  return undefined;
+}
+
 async function refreshLiked(trackId) {
   if (!trackId) return showLiked(null);
+  const known = likedKnown(trackId);
+  if (known !== undefined) showLiked(known);
   try {
     const liked = await sp.isLiked(trackId);
+    rememberLiked(trackId, liked);
     if (S.state?.track_window?.current_track?.id === trackId) showLiked(liked);
   } catch {
-    showLiked(false);
+    // Spotify ne répond pas : on garde ce qu'on savait (et seulement à défaut, un cœur vide).
+    if (known === undefined && S.state?.track_window?.current_track?.id === trackId) showLiked(false);
+  }
+}
+
+/**
+ * Lance une action Spotify ; s'il manque une autorisation (403 « scope »), on la demande une fois
+ * dans le navigateur, puis on réessaie tout seul.
+ */
+async function withScopes(scopes, why, action) {
+  try {
+    return await action();
+  } catch (e) {
+    if (!sp.isScopeError(e)) throw e;
+    toast("Une autorisation à donner", 7000, { detail: why, icon: "lock" });
+    await login(session.clientId, scopes);
+    return action();
   }
 }
 
 $("like-btn").addEventListener("click", async () => {
   const track = S.state?.track_window?.current_track;
-  if (!track?.id) return;
-  // Première fois : on demande la permission « modifier tes Titres likés » (une seule fois).
-  if (!session.hasScopes(LIKE_SCOPES)) {
-    toast("Une autorisation à donner", 6000, { detail: "Valide dans ton navigateur pour pouvoir liker des titres depuis Opale.", icon: "lock" });
-    try {
-      await login(session.clientId, LIKE_SCOPES);
-    } catch (e) {
-      return notifyError(e, "Autorisation non accordée");
-    }
-  }
+  const b = $("like-btn");
+  if (!track?.id || b.dataset.busy) return; // une demande à la fois
+  b.dataset.busy = "1";
   const was = !!S.liked;
   showLiked(!was); // tout de suite à l'écran, on corrige si Spotify refuse
+  if (!was) burstLike();
   try {
-    if (was) await sp.unlikeTrack(track.id);
-    else await sp.likeTrack(track.id);
-    toast(was ? "Retiré des Titres likés" : "Ajouté aux Titres likés", 2500, { detail: track.name, icon: was ? "heart-line" : "heart" });
+    await withScopes(LIKE_SCOPES, "Valide dans ton navigateur pour pouvoir liker des titres depuis Opale.", () =>
+      was ? sp.unlikeTrack(track.id) : sp.likeTrack(track.id));
+    rememberLiked(track.id, !was);
+    if (was) {
+      closeLikePop();
+      toast("Retiré des Titres likés", 2500, { detail: track.name, icon: "heart-line" });
+    } else {
+      radar.onLike(track.uri);
+      openLikePop(track, true);
+    }
   } catch (e) {
     showLiked(was);
     notifyError(e, was ? "Pas pu retirer le titre" : "Pas pu liker le titre");
+  } finally {
+    delete b.dataset.busy;
   }
+});
+// Ajouter à une playlist sans liker : bouton dédié à côté du cœur (ou clic droit sur le cœur).
+$("addpl-btn").addEventListener("click", () => {
+  const track = S.state?.track_window?.current_track;
+  if (!track?.uri) return;
+  if (!$("like-pop").hidden && $("like-pop").dataset.uri === track.uri && !$("like-pop").dataset.liked) return closeLikePop();
+  openLikePop(track, false);
+});
+// Clic droit sur le cœur : ajouter à une playlist, liké ou pas.
+$("like-btn").addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const track = S.state?.track_window?.current_track;
+  if (track?.uri) openLikePop(track, false);
+});
+
+function burstLike() {
+  const b = $("like-btn");
+  b.classList.remove("burst");
+  void b.offsetWidth;
+  b.classList.add("burst");
+}
+
+// ---------- « Ajouter aussi à une playlist » : petit panneau au-dessus du cœur ----------
+
+const RECENT_PL_KEY = "recentPlaylistAdds";
+let likePopTimer = 0;
+let likePopHide = 0;
+
+/** Tes playlists où tu peux ajouter des titres (les tiennes et les collaboratives), les plus utilisées d'abord. */
+function editablePlaylists() {
+  const me = JSON.parse(localStorage.getItem("profile") || "null")?.id;
+  const recent = JSON.parse(localStorage.getItem(RECENT_PL_KEY) || "[]");
+  const mine = S.playlists.filter((p) => p && (p.collaborative || !me || p.owner?.id === me));
+  const rank = (p) => {
+    const i = recent.indexOf(p.id);
+    return i < 0 ? 1e6 : i;
+  };
+  return mine.map((p, i) => ({ p, r: rank(p), i })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
+}
+
+function closeLikePop() {
+  clearTimeout(likePopTimer);
+  const pop = $("like-pop");
+  if (pop.hidden) return;
+  pop.classList.add("leaving");
+  clearTimeout(likePopHide);
+  likePopHide = setTimeout(() => {
+    pop.hidden = true;
+    pop.classList.remove("leaving");
+  }, 180);
+}
+
+function openLikePop(track, justLiked) {
+  const pop = $("like-pop");
+  clearTimeout(likePopTimer);
+  clearTimeout(likePopHide);
+  const lists = editablePlaylists();
+  const added = new Set();
+  // Le titre joue depuis une de tes playlists : il y est forcément déjà.
+  const ctx = S.state?.context?.uri;
+  if (ctx?.startsWith("spotify:playlist:")) added.add(ctx.split(":").pop());
+  const close = el("button", { className: "icon-btn lp-close", title: "Fermer" }, icon("close"));
+  close.addEventListener("click", closeLikePop);
+  const head = el("div", { className: "lp-head" },
+    el("img", { className: "lp-cover", src: sp.pickImage(track.album?.images, 64), alt: "" }),
+    el("div", { className: "lp-title" },
+      el("b", { textContent: justLiked ? "Ajouté à tes Titres likés" : "Ajouter à une playlist" }),
+      el("span", { textContent: track.name })),
+    close);
+
+  const addTo = async (p, node) => {
+    if (added.has(p.id)) {
+      toast(`Déjà dans « ${p.name} »`, 2500, { detail: track.name, icon: "check" });
+      return;
+    }
+    node.classList.add("busy");
+    try {
+      // Déjà dedans ? On vérifie avant d'ajouter, pour ne pas créer de doublon.
+      if (await sp.playlistHas(p.id, track.uri).catch(() => false)) {
+        added.add(p.id);
+        node.classList.add("done");
+        toast(`Déjà dans « ${p.name} »`, 2500, { detail: track.name, icon: "check" });
+        return;
+      }
+      await withScopes(PLAYLIST_EDIT_SCOPES, "Valide dans ton navigateur pour pouvoir ajouter des titres à tes playlists.", () => sp.addToPlaylist(p.id, track.uri));
+      added.add(p.id);
+      node.classList.add("done");
+      const recent = [p.id, ...JSON.parse(localStorage.getItem(RECENT_PL_KEY) || "[]").filter((x) => x !== p.id)].slice(0, 8);
+      localStorage.setItem(RECENT_PL_KEY, JSON.stringify(recent));
+      toast(`Ajouté à « ${p.name} »`, 2500, { detail: track.name, icon: "check" });
+    } catch (e) {
+      notifyError(e, `Pas pu ajouter à « ${p.name} »`);
+    } finally {
+      node.classList.remove("busy");
+    }
+  };
+
+  const body = el("div", { className: "lp-body" });
+  if (!lists.length) {
+    body.append(el("p", { className: "lp-empty", textContent: "Tu n'as pas encore de playlist à toi." }));
+  } else {
+    body.append(el("div", { className: "lp-label", textContent: justLiked ? "Ajouter aussi à une playlist" : "Choisis une playlist" }));
+    // Les plus utilisées en pastilles, pour ajouter en un clic.
+    const chips = el("div", { className: "lp-chips" });
+    for (const p of lists.slice(0, 4)) {
+      const c = el("button", { className: `lp-chip${added.has(p.id) ? " done" : ""}`, title: added.has(p.id) ? `Déjà dans « ${p.name} »` : p.name },
+        el("img", { src: sp.pickImage(p.images, 64), alt: "" }), el("span", { textContent: p.name }), icon("check"));
+      c.addEventListener("click", () => addTo(p, c));
+      chips.append(c);
+    }
+    body.append(chips);
+    if (lists.length > 4) {
+      const more = el("button", { className: "lp-more", textContent: `Toutes mes playlists (${lists.length})` });
+      more.addEventListener("click", () => {
+        clearTimeout(likePopTimer);
+        pop.classList.add("expanded");
+        const filter = el("input", { className: "lp-filter", placeholder: "Filtrer tes playlists", spellcheck: false });
+        const list = el("div", { className: "lp-list" });
+        const draw = () => {
+          const q = filter.value.trim().toLowerCase();
+          list.replaceChildren(...lists.filter((p) => !q || p.name.toLowerCase().includes(q)).map((p) => {
+            const r = el("button", { className: `lp-row${added.has(p.id) ? " done" : ""}` },
+              el("img", { src: sp.pickImage(p.images, 64), alt: "" }),
+              el("span", { className: "lp-row-name", textContent: p.name }),
+              el("span", { className: "lp-row-n", textContent: `${p.items?.total ?? p.tracks?.total ?? ""}` }),
+              icon("check"));
+            r.addEventListener("click", () => addTo(p, r));
+            return r;
+          }));
+        };
+        filter.addEventListener("input", draw);
+        draw();
+        more.replaceWith(filter, list);
+        filter.focus();
+      });
+      body.append(more);
+    }
+  }
+  pop.classList.remove("expanded", "leaving");
+  pop.dataset.uri = track.uri;
+  if (justLiked) pop.dataset.liked = "1";
+  else delete pop.dataset.liked;
+  pop.classList.toggle("from-add", !justLiked); // la petite pointe vise le bouton « Ajouter à une playlist »
+  pop.replaceChildren(head, body);
+  pop.hidden = false;
+  // Se referme tout seul si on l'ignore (sauf pendant qu'on s'en sert).
+  const arm = () => {
+    clearTimeout(likePopTimer);
+    if (!pop.classList.contains("expanded")) likePopTimer = setTimeout(closeLikePop, 6500);
+  };
+  pop.onpointerenter = () => clearTimeout(likePopTimer);
+  pop.onpointerleave = arm;
+  arm();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!$("like-pop").hidden && !e.target.closest(".like-wrap")) closeLikePop();
 });
 
 function openAlbum(uri) {
@@ -1338,6 +1853,7 @@ $("album-link").addEventListener("click", () => openAlbum($("album-link").datase
 
 /** Retour au lecteur : on ferme les pages ouvertes (album, artiste, recherche…). Les paroles restent comme tu les avais. */
 function goHome() {
+  if (statsPage.isOpen) statsPage.close();
   if (albumPage.isOpen) albumPage.close();
   if (searchPage.isOpen) closeSearch();
   if (!rowMenu.hidden) closeRowMenu();
@@ -1345,9 +1861,346 @@ function goHome() {
 $("brand").addEventListener("click", goHome);
 $("home-btn").addEventListener("click", goHome);
 
+// ---------- Tes stats ----------
+
+const statsPage = new StatsPage($("stats"), {
+  stats: listenStats,
+  profile: () => JSON.parse(localStorage.getItem("profile") || "null"),
+  onOpenArtist: async (sid, name) => {
+    let id = sid;
+    if (!id && name) id = (await sp.api("/search", { query: { q: name, type: "artist", limit: 1 } }).catch(() => null))?.artists?.items?.[0]?.id;
+    if (id) albumPage.openArtist(id);
+  },
+  onOpenAlbum: (uri) => openAlbum(uri),
+  onPlay: (uri) => {
+    const t = listenStats.d.meta.t[uri];
+    if (t?.album) playUri(t.album, t.name, uri);
+    else playUri(uri, t?.name ?? "ce titre");
+  },
+});
+
+function openStats() {
+  $("account-menu").hidden = true;
+  if (albumPage.isOpen) albumPage.close();
+  if (searchPage.isOpen) closeSearch();
+  // Le titre en cours compte déjà (s'il a assez joué) : on l'enregistre avant d'afficher.
+  if (S.statCard && !S.statCounted && (S.playedMs ?? 0) >= 30000) {
+    listenStats.record(S.statCard, S.playedMs);
+    S.statCounted = true; // déjà compté : pas une deuxième fois à la fin du titre
+  }
+  statsPage.open();
+}
+
 // ---------- Recherche ----------
 
+// ---------- Titres « orphelins » ----------
+// Ce qu'Opale a envoyé dans la file de Spotify et qui ne sert plus (Radar arrêté, autre playlist,
+// aléatoire intelligent coupé…). Spotify ne permet pas de retirer un titre de sa file : on le saute
+// automatiquement quand il arrive, et on ne l'affiche plus dans « À suivre ».
+S.orphans = new Map(); // uri → jusqu'à quand
+function addOrphans(uris) {
+  const until = Date.now() + 45 * 60000;
+  for (const u of uris ?? []) if (u) S.orphans.set(u, until);
+  scheduleQueueRefresh(300);
+}
+function isOrphan(uri) {
+  const until = S.orphans.get(uri);
+  if (!until) return false;
+  if (until < Date.now()) {
+    S.orphans.delete(uri);
+    return false;
+  }
+  return true;
+}
+
+/** Titres prévus par le Radar : affichés à la suite dans « À suivre », envoyés un par un juste avant leur tour. */
+function planRadar(tracks) {
+  if (!tracks?.length) return;
+  const v = overlay.view(S.lastQueue ?? { queue: [], currently_playing: S.state?.track_window?.current_track });
+  // On les accroche après le dernier titre du Radar déjà visible (sinon après le titre en cours).
+  const radarUris = new Set([...radar.ahead, ...radar.tracks.keys()]);
+  let anchor = v.current?.uri ?? S.state?.track_window?.current_track?.uri;
+  for (const e of v.entries) if (radarUris.has(e.track.uri)) anchor = e.track.uri;
+  const currentUri = S.state?.track_window?.current_track?.uri;
+  for (const t of tracks) {
+    if (S.orphans.has(t.uri)) S.orphans.delete(t.uri);
+    overlay.insertAfter(anchor, t, "radar", { currentUri });
+    anchor = t.uri;
+  }
+  redrawQueue();
+}
+
+// Radar Opale : radio de découvertes sans fin (voir radar.js).
+// IA Claude : disponible si une clé est enregistrée et l'option activée (mis à jour au démarrage et quand ça change).
+S.aiReady = false;
+async function refreshAi() {
+  S.aiReady = await ai.available();
+  $("menu-ai-kind").textContent = S.aiReady ? "active" : (await ai.hasKey()) ? "en pause" : "à configurer";
+  forYou?.updateRadar?.();
+}
+
+const radar = new RadarStation({
+  aiReady: () => S.aiReady,
+  curate: (cands, n, ctx) => ai.curate(cands, n, {
+    ...ctx,
+    djLoved: djLog.loved(8).map((e) => `${e.artists.join(", ")} – ${e.title}`),
+    djSkipped: djLog.skipped(6).map((e) => `${e.artists.join(", ")} – ${e.title}`),
+  }),
+  playlistOf: (uri) => plIndex.playlistOf(uri),
+  deviceId: () => S.engine.deviceId,
+  knownArtists: () => forYou.knownArtists(),
+  likedTracks: () => forYou.likedTracks(),
+  styleCandidates: () => {
+    // Tous les artistes que tu écoutes, pour trouver tes différents styles : stats d'écoute, historique, likes.
+    const w = new Map();
+    const add = (name, v) => {
+      const k = (name ?? "").trim();
+      if (k) w.set(k, (w.get(k) ?? 0) + v);
+    };
+    for (const a of listenStats.top("all", "a", 80)) add(a.name, 1 + a.count * 0.3);
+    for (const e of S.history) for (const name of (e.sub ?? "").split(",").slice(0, 1)) add(name, 0.5);
+    forYou.topArtists().forEach((name, i) => add(name, 1.2 - i * 0.05));
+    for (const t of forYou.likedTracks().slice(0, 400)) if (t.n) add(t.n, 0.15);
+    for (const a of djLog.artists()) if (a.score > 0) add(a.name, a.score * 0.4);
+    return [...w.entries()].map(([name, v]) => ({ name, w: v * taste.artist(name) })).sort((a, b) => b.w - a.w);
+  },
+  familiarTracks: () => {
+    // Tes sons que le Radar peut remettre : ce que tu écoutes le plus dans Opale (ce mois-ci et depuis
+    // le début), tes écoutes récentes que tu as écoutées en entier, et tes Titres likés.
+    const key = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    const out = new Map();
+    const add = (uri, names, w) => {
+      const list = (names ?? []).map((n) => n.trim()).filter(Boolean);
+      if (!uri?.startsWith("spotify:track:") || !list.length) return;
+      const prev = out.get(uri);
+      if (prev) prev.w += w;
+      else out.set(uri, { u: uri, a: list.map(key), n: list[0], w });
+    };
+    for (const t of listenStats.top("month", "t", 60)) add(t.id, (t.artists ?? "").split(","), 1 + t.count * 0.5);
+    for (const t of listenStats.top("all", "t", 150)) add(t.id, (t.artists ?? "").split(","), 0.4 + t.count * 0.2);
+    S.history.slice(-40).reverse().forEach((e, i) => {
+      if (taste.track(e.uri) >= 1) add(e.uri, (e.sub ?? "").split(","), 1.2 * (1 - i / 50));
+    });
+    for (const t of forYou.likedTracks()) {
+      const prev = out.get(t.u);
+      if (prev) prev.w += 0.8;
+      else if (t.a?.length) out.set(t.u, { u: t.u, a: t.a, n: t.n, w: 0.8 });
+    }
+    for (const t of plIndex.tracks()) add(t.u, t.artists, 0.6); // dans une de tes playlists
+    for (const e of djLog.loved(60)) add(e.uri, e.artists, 0.9); // passés par le DJ et écoutés en entier
+    return [...out.values()];
+  },
+  seedTracks: () => {
+    // Les titres que tu as écoutés jusqu'au bout récemment (+ le titre en cours), les plus récents d'abord.
+    const out = [];
+    const seen = new Set();
+    const cur = S.state?.track_window?.current_track;
+    if (cur?.uri) {
+      seen.add(cur.uri);
+      out.push({ name: cur.name, artists: cur.artists ?? [], w: 1.5 });
+    }
+    S.history.slice(-30).reverse().forEach((e, i) => {
+      if (seen.has(e.uri) || out.length >= 8) return;
+      seen.add(e.uri);
+      const aff = taste.track(e.uri);
+      if (aff < 1) return; // passé : pas une graine
+      out.push({ name: e.name, artists: (e.sub ?? "").split(",").map((n) => ({ name: n.trim() })).filter((a) => a.name), w: (1 - i / 40) * aff });
+    });
+    // Les sons que le DJ de Spotify t'a passés et que tu as écoutés en entier : Spotify sait ce qui te plaît.
+    djLog.loved(10).forEach((e, i) => {
+      if (seen.has(e.uri) || out.length >= 12) return;
+      seen.add(e.uri);
+      out.push({ name: e.title, artists: e.artists.map((name) => ({ name })), w: 1 - i * 0.05 });
+    });
+    return out;
+  },
+  seedArtists: () => {
+    const w = new Map();
+    const add = (name, v) => {
+      const k = (name ?? "").trim();
+      if (k) w.set(k, (w.get(k) ?? 0) + v);
+    };
+    S.history.slice(-25).reverse().forEach((e, i) => {
+      // Récent et écouté jusqu'au bout = graine forte ; passé souvent = graine faible.
+      const v = (1 - i / 30) * taste.track(e.uri);
+      for (const name of (e.sub ?? "").split(",").slice(0, 2)) add(name, v);
+    });
+    forYou.topArtists().slice(0, 6).forEach((name, i) => add(name, 0.8 - i * 0.08));
+    for (const a of djLog.artists().slice(0, 8)) if (a.score > 0) add(a.name, Math.min(1, a.score * 0.3)); // gardés depuis le DJ
+    return [...w.entries()].map(([name, v]) => ({ name, w: v * taste.artist(name) })).sort((a, b) => b.w - a.w).slice(0, 10);
+  },
+  topArtists: () => {
+    const recent = [];
+    for (let i = S.history.length - 1; i >= 0 && recent.length < 4; i--) {
+      const name = S.history[i].sub?.split(",")[0]?.trim();
+      if (name && !recent.includes(name)) recent.push(name);
+    }
+    return [...new Set([...recent, ...forYou.topArtists()])].slice(0, 7);
+  },
+  recentUris: (n) => new Set((n ? S.history.slice(-n) : S.history).map((e) => e.uri)),
+  onFound: (uri) => smart.session.add(uri), // étiquette « Suggestion » dans la file
+  // Titres déjà envoyés à Spotify mis de côté (changement d'ambiance) : cachés et sautés quoi qu'il arrive.
+  onDrop: (uris) => {
+    overlay.hideUris(uris);
+    addOrphans(uris);
+  },
+  onPlan: (tracks) => planRadar(tracks),
+  onUnplan: (uris) => overlay.unplan(uris),
+  plannedUris: () => overlay.inserts.filter((i) => i.kind === "radar" && !i.sent).map((i) => i.track.uri),
+  isSent: (uri) => (overlay.expected.get(uri) ?? 0) > 0 || (S.lastQueue?.queue ?? []).some((t) => t?.uri === uri),
+  onOrphans: (uris) => addOrphans(uris),
+  onChange: () => {
+    forYou.updateRadar();
+    showMoodActions();
+    if (S.state) setText($("context"), contextLine(S.state, S.state.track_window?.current_track));
+  },
+  onError: (e) => console.warn("radar", e),
+});
+
+// Les playlists faites par Spotify (Daily Mix, Découvertes de la semaine…) ne sont pas lisibles par
+// les applis extérieures : on ne peut ni les lister ni lire leur nom. Mais quand l'une d'elles joue,
+// on connaît son adresse : on la garde, avec les pochettes et artistes entendus, pour la relancer d'ici.
+const SPOTIFY_MIXES_KEY = "spotifyMixes";
+function spotifyMixes() {
+  try {
+    return JSON.parse(localStorage.getItem(SPOTIFY_MIXES_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function rememberSpotifyMix(track, state) {
+  const uri = state.context?.uri;
+  // Mix personnels de Spotify (Daily Mix, Découvertes de la semaine, Radar des sorties…) ; pas ses playlists éditoriales.
+  if (!track?.uri || !/^spotify:playlist:37i9dQZ(F1E|EVX)/.test(uri ?? "") || uri === DJ_URI) return;
+  const all = spotifyMixes();
+  const m = all[uri] ?? { covers: [], artists: {} };
+  m.at = Date.now();
+  const img = sp.pickImage(track.album?.images, 300);
+  if (img && !m.covers.includes(img)) m.covers = [img, ...m.covers].slice(0, 4);
+  for (const a of (track.artists ?? []).slice(0, 2)) if (a?.name) m.artists[a.name] = (m.artists[a.name] ?? 0) + 1;
+  m.artists = Object.fromEntries(Object.entries(m.artists).sort((x, y) => y[1] - x[1]).slice(0, 12));
+  all[uri] = m;
+  const keep = Object.entries(all).sort((x, y) => y[1].at - x[1].at).slice(0, 12);
+  localStorage.setItem(SPOTIFY_MIXES_KEY, JSON.stringify(Object.fromEntries(keep)));
+}
+
+// « Pour toi » : recommandations affichées quand la recherche est vide.
+const forYou = new ForYou({
+  radar,
+  spotifyMixes: () => Object.entries(spotifyMixes()).sort((x, y) => y[1].at - x[1].at).map(([uri, m]) => ({ uri, ...m })),
+  onShowSpotify: async () => {
+    // Même effet que « Afficher l'appli Spotify » dans le menu du compte (elle reste visible jusqu'à ce que tu la caches).
+    localStorage.setItem("hideSpotify", "off");
+    await invoke("show_spotify").catch(() => {});
+    renderSpotifyWindowItem();
+  },
+  canStartFromCurrent: () => !!S.state?.track_window?.current_track?.artists?.[0]?.name,
+  onStartRadar: async (seeds, fromCurrent = false) => {
+    if (!requirePlayer()) return;
+    S.engine.activate();
+    try {
+      const artist = S.state?.track_window?.current_track?.artists?.[0]?.name;
+      if (fromCurrent && artist) await radar.startFrom(artist);
+      else await radar.start(seeds);
+      if (albumPage.isOpen) albumPage.close();
+      if (searchPage.isOpen) closeSearch();
+      S.engine.pollSoon();
+      scheduleQueueRefresh(1200);
+    } catch (e) {
+      notifyError(e, "Le Radar n'a pas pu démarrer");
+    }
+  },
+  aiReady: () => S.aiReady,
+  onRadarRequest: async (text) => {
+    if (!requirePlayer()) return;
+    S.engine.activate();
+    try {
+      const plan = await ai.interpret(text, { topArtists: forYou.topArtists() });
+      const names = (plan.artists ?? []).filter(Boolean).slice(0, 6);
+      if (!names.length) throw new Error("Claude n'a pas trouvé d'artistes pour cette demande.");
+      toast("Le Radar part sur ta demande", 4000, { detail: plan.vibe, icon: "sparkle" });
+      await radar.start([], { seedArtists: names.map((name, i) => ({ name, w: 2.5 - i * 0.3 })), vibe: plan.vibe, request: text, seedTracks: [] });
+      if (albumPage.isOpen) albumPage.close();
+      if (searchPage.isOpen) closeSearch();
+      S.engine.pollSoon();
+      scheduleQueueRefresh(1200);
+    } catch (e) {
+      notifyError(e, "Le Radar n'a pas pu suivre ta demande");
+    }
+  },
+  recentContexts,
+  onPlayContext: (uri, name) => playFromLibrary(uri, name),
+  onOpenAlbum: (uri) => openAlbum(uri),
+  onPlayMix: playMix,
+});
+
+/** Ce que tu as écouté dernièrement (playlists, albums, artistes, titres likés), du plus récent au plus ancien. */
+function recentContexts() {
+  const out = [];
+  const seen = new Set();
+  for (let i = S.history.length - 1; i >= 0 && out.length < 6; i--) {
+    const e = S.history[i];
+    const uri = e.ctx;
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    if (uri.endsWith(":collection")) {
+      out.push({ uri, name: "Titres likés", glyph: "heart" });
+    } else if (uri === DJ_URI) {
+      out.push({ uri, name: "DJ", glyph: "dj" });
+    } else if (uri.startsWith("spotify:playlist:")) {
+      const p = S.playlists.find((x) => x.uri === uri);
+      if (p) out.push({ uri, name: p.name, img: sp.pickImage(p.images, 64) });
+    } else if (uri.startsWith("spotify:album:") && e.albumUri === uri && e.albumName) {
+      out.push({ uri, name: e.albumName, img: e.img });
+    } else if (uri.startsWith("spotify:artist:") && e.artistName) {
+      out.push({ uri, name: e.artistName, img: e.img });
+    }
+  }
+  return out;
+}
+
+/** Lance un mix d'Opale : tes titres likés, avec les découvertes glissées tous les 2 à 5 titres. */
+let mixSeq = 0;
+async function playMix(mix) {
+  if (!requirePlayer()) return;
+  S.engine.activate();
+  radar.stop();
+  const seq = ++mixSeq;
+  try {
+    const mine = mix.tracks ?? [];
+    const fresh = mix.fresh?.length ? await resolveFresh(mix.fresh, new Set(mine)) : [];
+    const uris = [];
+    if (mix.kind === "radar") uris.push(...fresh);
+    else {
+      let gap = 2 + Math.floor(Math.random() * 4);
+      const pending = [...fresh];
+      for (const u of mine) {
+        uris.push(u);
+        if (--gap === 0 && pending.length) {
+          uris.push(pending.shift());
+          gap = 2 + Math.floor(Math.random() * 4);
+        }
+      }
+    }
+    if (!uris.length) throw new Error("Pas de titre trouvé pour ce mix.");
+    if (seq !== mixSeq) return; // un autre mix a été choisi entre-temps : c'est lui qui compte
+    for (const u of fresh) smart.session.add(u); // étiquetées « Suggestion » dans la file
+    await sp.playUris(S.engine.deviceId, uris.slice(0, 80));
+    if (albumPage.isOpen) albumPage.close();
+    if (searchPage.isOpen) closeSearch();
+    S.engine.pollSoon();
+    scheduleQueueRefresh(1200);
+  } catch (e) {
+    notifyError(e, `Impossible de lancer « ${mix.title} »`);
+  }
+}
+
 const searchPage = new SearchPage($("search"), {
+  forYou,
+  greeting: () => {
+    const name = JSON.parse(localStorage.getItem("profile") || "null")?.name?.split(/\s+/)[0];
+    return name ? `${greeting()}, ${name}` : greeting();
+  },
   // Un titre se lance dans son album : la lecture continue ensuite naturellement.
   onPlayTrack: (t) => (t.album?.uri ? playUri(t.album.uri, t.name, t.uri) : playUri(t.uri, t.name)),
   onQueue: async (t) => {
@@ -1376,6 +2229,7 @@ function runSearch(now = false) {
   const q = $("search-input").value;
   $("search-clear").hidden = !q;
   searchPage.open();
+  syncForYouBtn();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => searchPage.search(q), now ? 0 : 260);
 }
@@ -1383,9 +2237,25 @@ function runSearch(now = false) {
 function closeSearch() {
   searchPage.close();
   $("search-input").blur();
+  syncForYouBtn();
+}
+
+/** Le bouton « Pour toi » s'allume quand ses recommandations sont à l'écran. */
+function syncForYouBtn() {
+  $("foryou-btn").classList.toggle("on", searchPage.isOpen && !$("search-input").value.trim() && !albumPage.isOpen);
 }
 
 $("search-input").addEventListener("input", () => runSearch());
+
+// « Pour toi » : ouvre directement les recommandations (la recherche vide).
+$("foryou-btn").addEventListener("click", (e) => {
+  e.preventDefault(); // pas de focus sur le champ : on veut voir les recommandations, pas taper
+  e.stopPropagation();
+  if (albumPage.isOpen) albumPage.close();
+  $("search-input").value = "";
+  runSearch(true);
+  $("search").scrollTo({ top: 0, behavior: "smooth" });
+});
 $("search-input").addEventListener("focus", () => {
   if (!searchPage.isOpen) runSearch(true);
 });
@@ -1513,6 +2383,7 @@ function showVolume(v) {
   $("volume").value = v;
   setRange($("volume"), v / 100);
   $("vol-icon").setAttribute("href", v == 0 ? "#i-mute" : v < 50 ? "#i-vol-low" : "#i-vol");
+  ascii.onVolume(v);
 }
 function setVolume(v) {
   showVolume(v);
@@ -1558,6 +2429,7 @@ function setLyrics(on, { manual = false } = {}) {
   $("lyrics-btn").classList.toggle("on", on);
   $("lyrics-dock").classList.toggle("on", on);
   lyrics.setVisible(on);
+  ascii.onLyricsWanted(on);
   if (!on) return showLyricsLayout(false);
   if (S.lyricsAvailable === false) {
     showLyricsLayout(false);
@@ -1599,6 +2471,52 @@ $("avatar-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   $("account-menu").hidden = !$("account-menu").hidden;
 });
+$("menu-stats").addEventListener("click", openStats);
+
+// ---------- IA Claude ----------
+
+/** Ce que Claude reçoit pour écrire ton profil de goût : tes tops, ce que tu écoutes en entier, ce que tu passes. */
+function tasteEvidence() {
+  const fmtTop = (list) => list.map((x) => (x.artists ? `${x.artists} – ${x.name}` : x.name) + ` (${x.count} écoutes)`);
+  const artists = Object.entries(taste.d.a).map(([name, v]) => ({ name, full: v[0], part: v[1], skip: v[2], quick: v[3] }));
+  const completed = artists.filter((a) => a.full >= 2).sort((a, b) => b.full - a.full).slice(0, 15).map((a) => `${a.name} (${a.full} en entier)`);
+  const skipped = artists.filter((a) => a.quick + a.skip >= 2 && a.quick + a.skip > a.full).sort((a, b) => b.quick + b.skip - (a.quick + a.skip)).slice(0, 12).map((a) => `${a.name} (${a.quick + a.skip} passés)`);
+  const s = taste.summary("all");
+  return {
+    plays: listenStats.totals("all").n,
+    topTracksAllTime: fmtTop(listenStats.top("all", "t", 12)),
+    topArtistsAllTime: fmtTop(listenStats.top("all", "a", 12)),
+    topTracksThisMonth: fmtTop(listenStats.top("month", "t", 8)),
+    artistsListenedFully: completed,
+    artistsOftenSkipped: skipped,
+    habits: { shareListenedToEnd: Math.round(s.fullShare * 100) + " %", averageSkipSeconds: Math.round(s.avgSkip / 1000) },
+    recentHistory: S.history.slice(-20).map((e) => `${e.sub} – ${e.name}`),
+    spotifyDjListenedFully: djLog.loved(15).map((e) => `${e.artists.join(", ")} – ${e.title}`),
+    spotifyDjSkipped: djLog.skipped(10).map((e) => `${e.artists.join(", ")} – ${e.title}`),
+  };
+}
+async function refreshTaste() {
+  await ai.updateTaste(tasteEvidence());
+}
+/** Mémoire de Claude : réécrite au plus une fois par jour, s'il y a eu assez de nouvelles écoutes. */
+async function maybeRefreshTaste() {
+  if (!S.aiReady) return;
+  const t = ai.taste();
+  const plays = listenStats.totals("all").n;
+  if (plays < 15) return;
+  if (t && (Date.now() - t.at < 20 * 3600e3 || plays - (t.plays ?? 0) < 10)) return;
+  await refreshTaste().catch((e) => console.warn("profil IA", e));
+}
+
+const aiPanel = new AiPanel($("ai-panel"), {
+  onChange: refreshAi,
+  refreshTaste,
+});
+$("menu-ai").addEventListener("click", () => {
+  $("account-menu").hidden = true;
+  aiPanel.open();
+});
+refreshAi().then(() => setTimeout(maybeRefreshTaste, 15000));
 document.addEventListener("click", (e) => {
   if (!$("account").contains(e.target)) $("account-menu").hidden = true;
 });
@@ -1618,6 +2536,25 @@ $("spotify-window").addEventListener("click", async () => {
 });
 renderSpotifyWindowItem();
 
+// Style du fond d'écran (menu du compte).
+function renderBgStyles() {
+  const box = $("bg-styles");
+  box.replaceChildren(
+    ...Object.entries(BG_STYLES).map(([key, label]) => {
+      const b = document.createElement("button");
+      b.className = `bg-chip${background.style === key ? " on" : ""}`;
+      b.textContent = key === "auto" ? "Auto" : label;
+      b.title = label;
+      b.addEventListener("click", () => {
+        background.setStyle(key);
+        renderBgStyles();
+      });
+      return b;
+    }),
+  );
+}
+renderBgStyles();
+
 function renderSoundMenu() {
   for (const b of document.querySelectorAll("[data-sound]")) {
     b.classList.toggle("selected", b.dataset.sound === soundMode());
@@ -1634,6 +2571,8 @@ for (const b of document.querySelectorAll("[data-sound]")) {
 // ---------- Clavier ----------
 
 document.addEventListener("keydown", (e) => {
+  // Thème ASCII affiché : il gère lui-même le clavier (voir ascii.js).
+  if (ascii.active) return;
   // Ctrl+K (ou Ctrl+F, ou /) : aller dans la recherche, de n'importe où.
   const k = e.key.toLowerCase();
   const typing = e.target.matches("input[type=text]");
@@ -1649,12 +2588,105 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && e.target.closest("button")) return;
   if (e.key === "Escape" && albumPage.isOpen) albumPage.close();
   else if (e.key === "Escape" && searchPage.isOpen) closeSearch();
+  else if (e.key === "Escape" && statsPage.isOpen) statsPage.close();
+  else if (e.key === "Escape" && isFullscreen()) setFullscreen(false);
+  else if (e.key === "F11" || (!e.ctrlKey && !e.altKey && k === "f")) { e.preventDefault(); toggleFullscreen(); }
   else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
   else if (e.ctrlKey && e.key === "ArrowRight") S.engine?.next();
   else if (e.ctrlKey && e.key === "ArrowLeft") previous();
   else if (e.ctrlKey && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
   else if (!e.ctrlKey && !e.altKey && e.key.toLowerCase() === "l") toggleLyrics();
 });
+
+// ---------- Thème ASCII ----------
+// Une autre interface pour les mêmes données : elle reçoit l'état de lecture et utilise les commandes
+// ci-dessous (rien n'est dupliqué : lecture, file, aléatoire intelligent, volume restent ceux d'Opale).
+
+const ascii = new AsciiTheme({
+  position: playbackPosition,
+  engineLabel: () => S.engine?.label ?? "",
+  contextLine: () => {
+    const tr = S.state?.track_window?.current_track;
+    return S.state && tr ? contextLine(S.state, tr) : "";
+  },
+  isSuggestion: (uri) => !!uri && (smart.isSuggestion(uri) || radar.has(uri)),
+  togglePlay,
+  previous,
+  next: () => S.engine?.next(),
+  resumeHere,
+  seek: (ms) => {
+    if (!S.state || !S.engine) return;
+    S.clock = { ...S.clock, position: ms, at: Date.now() }; // la barre ne revient pas en arrière
+    S.lastSecond = -1;
+    S.engine.seek(ms);
+  },
+  setVolume,
+  toggleShuffle: () => $("shuffle").click(), // même cycle : désactivé → aléatoire → aléatoire intelligent
+  smartOn: () => smart.on,
+  toggleLyrics,
+  playQueueEntry: async (idx) => {
+    const entry = S.queueEntries?.[idx];
+    if (!entry) return;
+    if (entry.insert) {
+      await overlay.playNow(entry.insert, () => S.engine.next());
+      scheduleQueueRefresh(1200);
+    } else skipTo(entry.baseIndex + 1);
+  },
+  playContext: (uri, label, fromTrackUri) => playUri(uri, label, fromTrackUri),
+  shufflePlay: async (uri, label) => {
+    if (!requirePlayer()) return;
+    await sp.setShuffle(S.engine.deviceId, true).catch(() => {});
+    playUri(uri, label);
+  },
+  playTracks: async (uris, label = "ces titres") => {
+    if (!requirePlayer()) return;
+    S.engine.activate();
+    radar.stop();
+    try {
+      await sp.playUris(S.engine.deviceId, uris.slice(0, 80));
+      S.engine.pollSoon();
+      scheduleQueueRefresh(1200);
+    } catch (e) {
+      notifyError(e, `Impossible de lancer « ${label} »`);
+    }
+  },
+  addToQueue: async (t) => {
+    if (!requirePlayer()) return;
+    try {
+      await sp.addToQueue(t.uri, S.engine.deviceId);
+      toast("Ajouté à la file", 2500, { detail: t.name, icon: "check" });
+      scheduleQueueRefresh(500);
+    } catch (e) {
+      notifyError(e, "Pas pu ajouter à la file");
+    }
+  },
+  window: (kind) => (kind === "min" ? appWindow.minimize() : kind === "max" ? appWindow.toggleMaximize() : appWindow.close()),
+  startDragging: () => appWindow.startDragging().catch(() => {}),
+  onActive: (on) => {
+    background.setPlaying(!on && !!S.state && !S.state.paused);
+    renderUiThemes();
+  },
+});
+
+// Choix du thème (menu du compte, thème Verre ; le thème ASCII a son bouton « [ascii] » dans sa barre).
+function renderUiThemes() {
+  const box = $("ui-themes");
+  box.replaceChildren(
+    ...Object.entries(UI_THEMES).map(([key, label]) => {
+      const b = document.createElement("button");
+      b.className = `bg-chip${currentTheme() === key ? " on" : ""}`;
+      b.textContent = label;
+      b.title = key === "ascii" ? "Pochette en glyphes, terminal rétro" : "Verre aux couleurs de la pochette";
+      b.addEventListener("click", () => {
+        $("account-menu").hidden = true;
+        ascii.setTheme(key);
+        renderUiThemes();
+      });
+      return b;
+    }),
+  );
+}
+renderUiThemes();
 
 // ---------- Lancement ----------
 

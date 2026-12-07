@@ -1,17 +1,25 @@
 // Aléatoire intelligent, version Opale.
 // Spotify ne laisse pas les applis extérieures activer son propre « aléatoire intelligent » : on le refait.
 //
-// Choix des titres (pour coller à l'ambiance de la playlist, pas à un seul artiste) :
+// Choix des titres, d'abord par les « radios » Deezer (titre par titre, l'ambiance plutôt que les tubes) :
+// pour les artistes de ce que tu écoutes en ce moment (titre en cours, suivants, derniers joués),
+// on récupère la radio Deezer de chacun ; un titre qui revient dans les radios de PLUSIEURS de ces
+// artistes colle à l'ambiance du moment. Filtré par genre, puis retrouvé sur Spotify.
+// Si ça ne donne rien, l'ancienne méthode prend le relais :
 // 1. On repère les artistes qui reviennent le plus dans ce que tu écoutes (file + titres déjà joués).
 // 2. Pour chacun, on récupère ses artistes « proches » (Deezer).
 // 3. Un artiste proche de PLUSIEURS de tes artistes marque des points : c'est lui qui colle à l'ensemble.
-// 4. On prend un de ses titres les plus écoutés, et on le retrouve sur Spotify.
+// 4. On vérifie qu'il est du même style : le genre de ses albums (Deezer) doit coller aux genres
+//    de ce que tu écoutes (un artiste « proche » d'un autre style passe loin derrière).
+// 5. On prend un de ses titres les plus écoutés, et on le retrouve sur Spotify.
 //
 // Placement : écart aléatoire de 2 à 5 titres entre deux suggestions, affichées à leur place dans la file
 // (voir queue-edit.js pour la façon dont elles sont envoyées à Spotify au bon moment).
 
 import * as sp from "./api.js";
 import { cleanTitle } from "./lyrics.js";
+import { artistGenre, genreProfile, genreFit } from "./genre.js";
+import { taste } from "./taste.js";
 
 const { invoke } = window.__TAURI__.core;
 const GAP_MIN = 2;
@@ -32,7 +40,11 @@ const shuffle = (a) => {
 };
 
 async function deezer(path) {
-  return JSON.parse(await invoke("deezer", { path }));
+  const j = JSON.parse(await invoke("deezer", { path }));
+  // Deezer répond « 200 » même quand il refuse (trop de demandes d'un coup) : on le traite comme une erreur,
+  // pour ne rien garder en mémoire de faux.
+  if (j?.error) throw new Error(j.error.message || "Deezer indisponible");
+  return j;
 }
 
 export class SmartShuffle {
@@ -50,6 +62,8 @@ export class SmartShuffle {
     this.history = []; // artistes des derniers titres joués
     this.sinceLast = 1;
     this.related = new Map(); // artiste → artistes proches (Deezer)
+    this.seedIds = new Map(); // artiste → identifiant Deezer (pour connaître son genre)
+    this.radios = new Map(); // artiste → titres de sa radio Deezer
     this.recentArtists = []; // derniers artistes suggérés (pour varier)
   }
 
@@ -60,8 +74,12 @@ export class SmartShuffle {
   setEnabled(on) {
     this.on = on;
     localStorage.setItem("smart", on ? "on" : "off");
-    // On retire les suggestions prévues (celles déjà envoyées à Spotify restent dans sa file).
+    // On retire les suggestions prévues ; celles déjà envoyées à Spotify seront sautées quand elles arrivent.
     this.overlay.inserts = this.overlay.inserts.filter((i) => i.kind !== "smart");
+    if (!on) {
+      const sent = [...this.session].filter((u) => (this.overlay.expected.get(u) ?? 0) > 0);
+      if (sent.length) this.overlay.h.onOrphans?.(sent);
+    }
     this.sinceLast = GAP_MAX - 1;
     this.h.onChange?.();
   }
@@ -140,6 +158,7 @@ export class SmartShuffle {
       const found = await deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=1`);
       const id = found?.data?.[0]?.id;
       if (!id) return [];
+      this.seedIds.set(key, id);
       const rel = await deezer(`/artist/${id}/related?limit=30`);
       return (rel?.data ?? []).map((r, i) => ({ id: r.id, name: r.name, rank: i, fans: r.nb_fan ?? 0 }));
     })();
@@ -175,10 +194,103 @@ export class SmartShuffle {
     let list = [...scores.values()];
     // Si des artistes sont proches de plusieurs des tiens, on ne garde qu'eux.
     if (chosen.length > 1 && list.some((c) => c.seeds >= 2)) list = list.filter((c) => c.seeds >= 2);
+    list = list.sort((a, b) => b.score - a.score).slice(0, 14);
+    // Style : genres de ce que tu écoutes, comparés à celui de chaque candidat.
+    const profile = await genreProfile(chosen.map((s) => ({ id: this.seedIds.get(norm(s.name)), w: s.n })).filter((x) => x.id)).catch(() => null);
+    if (profile?.size) {
+      const genres = await Promise.all(list.map((c) => artistGenre(c.id)));
+      list.forEach((c, i) => (c.score *= genreFit(profile, genres[i])));
+    }
     return list.sort((a, b) => b.score - a.score).slice(0, 8);
   }
 
+  /** Radio Deezer d'un artiste : des titres de la même ambiance (gardée en mémoire pour la session). */
+  async radioOf(name) {
+    const key = norm(name);
+    if (this.radios.has(key)) return this.radios.get(key);
+    const job = (async () => {
+      let id = this.seedIds.get(key);
+      if (!id) {
+        const found = await deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=1`);
+        id = found?.data?.[0]?.id;
+        if (!id) return [];
+        this.seedIds.set(key, id);
+      }
+      const r = await deezer(`/artist/${id}/radio?limit=40`);
+      return (r?.data ?? []).filter((t) => t?.title && t.artist?.name).map((t) => ({ title: t.title, artist: t.artist.name, artistId: t.artist.id }));
+    })();
+    this.radios.set(key, job);
+    job.catch(() => this.radios.delete(key));
+    return job;
+  }
+
+  /** Un titre qui revient dans les radios de plusieurs artistes de ce que tu écoutes en ce moment. */
+  async pickFromRadio(upcoming, exclude) {
+    // Ambiance du moment : le titre en cours et les suivants comptent plus que le reste de la playlist.
+    const counts = new Map();
+    const add = (name, w) => {
+      const k = norm(name);
+      if (!k) return;
+      const c = counts.get(k) ?? { name, n: 0 };
+      c.n += w;
+      counts.set(k, c);
+    };
+    upcoming.slice(0, 10).forEach((t, i) => {
+      if (this.isSuggestion(t.uri)) return;
+      for (const a of (t.artists ?? []).slice(0, 2)) if (a?.name) add(a.name, i < 4 ? 1.5 : 1);
+    });
+    this.history.slice(-8).forEach((name) => add(name, 0.8));
+    const seeds = [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 6);
+    if (!seeds.length) return null;
+
+    const radios = await Promise.all(seeds.map((s) => this.radioOf(s.name).catch(() => [])));
+    const seen = new Set([...upcoming.map((t) => `${norm(t.artists?.[0]?.name)}|${norm(cleanTitle(t.name ?? ""))}`)]);
+    const pool = new Map();
+    radios.forEach((list, si) => {
+      list.forEach((t, i) => {
+        const key = `${norm(t.artist)}|${norm(cleanTitle(t.title))}`;
+        if (seen.has(key)) return;
+        const c = pool.get(key) ?? { ...t, score: 0, seeds: new Set() };
+        c.score += seeds[si].n * (1 - i / 60);
+        c.seeds.add(si);
+        pool.set(key, c);
+      });
+    });
+    let list = [...pool.values()];
+    for (const c of list) {
+      c.score *= 1 + 0.9 * (c.seeds.size - 1); // présent dans plusieurs radios : colle à l'ensemble
+      if (this.recentArtists.includes(norm(c.artist))) c.score *= 0.25; // on varie les artistes
+      c.score *= taste.artist(c.artist); // un artiste que tu passes vite d'habitude passe derrière
+    }
+    // Si des titres reviennent dans plusieurs radios, on ne garde qu'eux.
+    if (list.filter((c) => c.seeds.size >= 2).length >= 3) list = list.filter((c) => c.seeds.size >= 2);
+    list = list.sort((a, b) => b.score - a.score).slice(0, 16);
+    // Style : genre de chaque candidat comparé à celui de ce que tu écoutes.
+    const profile = await genreProfile(seeds.map((s) => ({ id: this.seedIds.get(norm(s.name)), w: s.n })).filter((x) => x.id)).catch(() => null);
+    if (profile?.size) {
+      const genres = await Promise.all(list.map((c) => artistGenre(c.artistId)));
+      list.forEach((c, i) => (c.score *= genreFit(profile, genres[i])));
+      list.sort((a, b) => b.score - a.score);
+    }
+    // Tirage pondéré parmi les meilleurs, puis on le retrouve sur Spotify.
+    const pool2 = list.slice(0, 8);
+    for (let tries = 0; tries < 4 && pool2.length; tries++) {
+      const total = pool2.reduce((n, c) => n + c.score, 0);
+      let r = Math.random() * total;
+      const idx = Math.max(0, pool2.findIndex((c) => (r -= c.score) <= 0));
+      const c = pool2.splice(idx, 1)[0];
+      const found = await sp.findTrack(cleanTitle(c.title), c.artist).catch(() => null);
+      if (found && !this.seen.has(found.uri) && !exclude.has(found.uri) && !this.added.has(found.uri) && !this.isSuggestion(found.uri)) {
+        this.recentArtists = [norm(c.artist), ...this.recentArtists].slice(0, 4);
+        return found;
+      }
+    }
+    return null;
+  }
+
   async pick(upcoming, exclude) {
+    const viaRadio = await this.pickFromRadio(upcoming, exclude).catch(() => null);
+    if (viaRadio) return viaRadio;
     const cands = await this.candidates(upcoming);
     // Tirage pondéré parmi les meilleurs, pour ne pas toujours proposer le même artiste.
     const order = [];

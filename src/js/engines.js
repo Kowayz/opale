@@ -49,30 +49,57 @@ export class DesktopEngine {
     }
   }
 
-  /** Attend que l'appli Spotify apparaisse dans les appareils (quelques secondes au démarrage). */
-  async waitForDevice() {
+  /**
+   * Attend que l'appli Spotify apparaisse dans les appareils (quelques secondes au démarrage, parfois plus).
+   * Deux sources : la liste des appareils, et l'appareil en train de jouer (Spotify le montre parfois
+   * là avant de l'ajouter à la liste). Si elle tarde, on la « réveille » une fois (fenêtre affichée
+   * un instant), et si elle a été fermée entre-temps, on la relance.
+   */
+  async waitForDevice(timeout = 30_000) {
     const host = String(await invoke("computer_name").catch(() => "")).toLowerCase();
-    let deadline = Date.now() + 30_000;
+    const isDesktop = (d) => d && d.type === "Computer" && d.name !== "Opale" && !/web player/i.test(d.name ?? "");
+    const started = Date.now();
+    let deadline = started + timeout;
+    let woke = false;
+    let round = 0;
     while (Date.now() < deadline) {
       if (this.stopped) return null;
+      round++;
       try {
         const list = (await sp.devices())?.devices ?? [];
-        const device =
-          (host && list.find((d) => d.name?.toLowerCase() === host)) ??
-          list.find((d) => d.type === "Computer" && d.name !== "Opale" && !/web player/i.test(d.name));
+        let device = (host && list.find((d) => d.name?.toLowerCase() === host)) ?? list.find(isDesktop);
+        if (!device && round % 3 === 0) {
+          const pb = await sp.playbackState().catch(() => null);
+          if (isDesktop(pb?.device)) device = pb.device;
+        }
         if (device) return device;
       } catch (e) {
         if (e.status === 401) {
           this.h.onError(e.message, { auth: true });
           return null;
         }
+        // Spotify limite les requêtes de la clé d'appli : on patiente (la pause est gérée dans api.js).
+        if (e.status === 429) {
+          deadline = Math.max(deadline, Date.now() + 30_000);
+          this.h.onWaiting?.("Spotify limite les demandes d'Opale pour le moment. Opale réessaie tout seul.", { quota: true });
+        }
         // Pas encore d'internet (PC qui vient de démarrer) : on patiente au lieu d'abandonner.
         if (e.status === 0) {
-          deadline = Date.now() + 30_000;
+          deadline = Math.max(deadline, Date.now() + 30_000);
           this.h.onWaiting?.("En attente de connexion internet…");
         }
       }
-      await sleep(1200);
+      const waited = Date.now() - started;
+      // Toujours rien au bout de 10 s : Spotify se « déclare » souvent dès que sa fenêtre s'affiche.
+      if (!woke && waited > 10_000) {
+        woke = true;
+        if (!(await invoke("is_spotify_running").catch(() => true))) await this.launch();
+        await invoke("show_spotify").catch(() => {});
+        if (localStorage.getItem("hideSpotify") !== "off") setTimeout(() => invoke("hide_spotify").catch(() => {}), 2500);
+      }
+      // Attente longue : on vérifie toutes les 3 s (et on relance Spotify s'il a été fermé).
+      if (waited > 30_000 && round % 10 === 0 && !(await invoke("is_spotify_running").catch(() => true))) await this.launch();
+      await sleep(waited > 30_000 ? 3000 : 1200);
     }
     return null;
   }
@@ -88,13 +115,15 @@ export class DesktopEngine {
     this.h.onStep?.("launch");
     if (!(await this.launch())) return;
     this.h.onStep?.("device");
-    const device = await this.waitForDevice();
-    if (!device) {
-      if (!this.stopped) {
-        this.h.onError("L'appli Spotify n'apparaît pas dans tes appareils. Ouvre-la, vérifie que tu y es connecté, puis relance Opale.", { fatal: true });
-      }
-      return;
+    let device = await this.waitForDevice(25_000);
+    if (!device && !this.stopped) {
+      // Elle tarde : on n'abandonne pas. Opale affiche un message et continue d'attendre en arrière-plan,
+      // puis se connecte tout seul dès qu'elle est prête.
+      this.h.onError("L'appli Spotify met du temps à se connecter. Opale continue d'attendre et se branche dès qu'elle est prête.", { fatal: true, waiting: true });
+      device = await this.waitForDevice(Infinity);
+      if (device) this.h.onNotice?.("Opale est connecté à l'appli Spotify.", { connected: true });
     }
+    if (!device) return;
     this.deviceId = device.id;
     this.hideSpotifyWindow();
     this.h.onStep?.("resume");
@@ -170,7 +199,24 @@ export class DesktopEngine {
       this.busy = false;
     }
     if (this.stopped) return;
-    this.schedule(this.soon ? 300 : document.hidden ? 5000 : 1000);
+    this.schedule(this.nextPoll());
+  }
+
+  /**
+   * Quand réinterroger Spotify. La barre de progression avance toute seule (calculée sur place) :
+   * pas besoin de demander chaque seconde. On demande juste après une action, pile à la fin du
+   * titre (pour passer au suivant sans attendre), et sinon de temps en temps.
+   */
+  nextPoll() {
+    if (this.soon) return 300;
+    const st = this.state;
+    // Paroles affichées ou DJ (il enchaîne avant la fin des titres) : toutes les 2 s pour rester synchro.
+    let next = document.hidden ? 30000 : st && !st.paused ? (this.fast ? 2000 : 5000) : 10000;
+    if (st && !st.paused && st.duration) {
+      const left = st.duration - st.position - (Date.now() - this.stateAt);
+      if (left > 0) next = Math.min(next, left + 350);
+    }
+    return Math.max(next, sp.rateLimitWait() + 200);
   }
 
   pollSoon(ms = 400) {

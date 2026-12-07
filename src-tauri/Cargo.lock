@@ -2622,6 +2622,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "ureq",
+ "windows",
  "windows-sys 0.59.0",
 ]
 
