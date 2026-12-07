@@ -142,7 +142,15 @@ const TEMPLATE = `
     </div>
     <button class="nav off" id="bBack" title="Page précédente (Échap)">&lt;-</button>
     <label class="search"><span class="acc">&gt;</span><input id="sq" placeholder="rechercher un titre, un album, un artiste" spellcheck="false" autocomplete="off"><kbd>ctrl+k</kbd></label>
-    <button class="thm" id="bTheme" title="Thème ASCII : cliquer pour revenir au thème Verre">[ascii]</button>
+    <button class="upd" id="bUpd" hidden>[↑ mettre à jour]</button>
+    <div class="thw" id="thw">
+      <button class="thm" id="bTheme" title="Changer de thème">thème: ascii ▾</button>
+      <div class="tmenu" id="tmenu">
+        <div class="sh">// THÈME</div>
+        <button class="ti" data-theme="glass"><span class="rd"></span>verre<small>verre dépoli aux couleurs de la pochette</small></button>
+        <button class="ti on" data-theme="ascii"><span class="rd"></span>ascii<small>glyphes, prairie, lanterne</small></button>
+      </div>
+    </div>
     <div class="win"><button id="wMin" title="Réduire">_</button><button id="wMax" title="Agrandir">□</button><button id="wClose" title="Fermer">×</button></div>
   </header>
 
@@ -190,6 +198,8 @@ const TEMPLATE = `
       <button class="cb tg" id="bLyr" title="Paroles (L)">lyr</button>
     </div>
     <div class="right">
+      <button class="cb tg" id="bLike" title="Ajouter à tes Titres likés" hidden>&lt;3</button>
+      <button class="cb tg" id="bRep" title="Répéter">rep</button>
       <div class="vol" id="vol" title="Volume (molette)"></div>
       <button class="cb tg" id="bBg" title="Fond vivant / noir pur">fond</button>
       <button class="cb tg" id="bQueue" title="Panneau latéral : à suivre / playlists">file</button>
@@ -339,6 +349,11 @@ export class AsciiTheme {
     b.classList.toggle("on", shuf);
     b.textContent = smart ? "shuf~" : "shuf";
     b.title = smart ? "Aléatoire intelligent (cliquer pour désactiver)" : shuf ? "Aléatoire (cliquer pour l'aléatoire intelligent)" : "Aléatoire";
+    const rm = state?.repeat_mode ?? 0; // 0 non · 1 la liste · 2 le titre
+    const rb = this.$("bRep");
+    rb.classList.toggle("on", rm > 0);
+    rb.textContent = rm === 2 ? "rep1" : "rep";
+    rb.title = rm === 2 ? "Répète ce titre (cliquer pour arrêter)" : rm === 1 ? "Répète la liste (cliquer pour répéter le titre)" : "Répéter";
 
     const tr = state?.track_window?.current_track ?? null;
     const key = tr ? tr.id ?? tr.uri ?? tr.name : null;
@@ -1102,7 +1117,48 @@ export class AsciiTheme {
       }, 380);
     };
     $("bBack").onclick = () => this.back();
-    $("bTheme").onclick = () => this.setTheme("glass");
+    // Menu de thème : verre / ascii (le choix est mémorisé par setTheme).
+    const thw = $("thw");
+    $("bTheme").onclick = (e) => {
+      e.stopPropagation();
+      thw.classList.toggle("open");
+    };
+    this.sr.querySelectorAll(".ti").forEach(
+      (b) =>
+        (b.onclick = () => {
+          thw.classList.remove("open");
+          this.setTheme(b.dataset.theme);
+        }),
+    );
+    this.root.addEventListener("click", (e) => !thw.contains(e.target) && thw.classList.remove("open"));
+
+    // Boutons repris du thème Verre (caché mais toujours vivant) : même état, même action, rien n'est dupliqué.
+    const mirror = (id, render) => {
+      const src = document.getElementById(id);
+      if (!src) return null;
+      const sync = () => render(src);
+      new MutationObserver(sync).observe(src, { attributes: true, childList: true, subtree: true, characterData: true });
+      sync();
+      return src;
+    };
+    // Mise à jour d'Opale : la bulle apparaît ici aussi dès qu'une nouvelle version est disponible.
+    const upd = $("bUpd");
+    const updSrc = mirror("update-btn", (src) => {
+      upd.hidden = src.hidden;
+      upd.disabled = src.disabled;
+      upd.title = src.title;
+      upd.textContent = `[↑ ${(src.querySelector("#update-label")?.textContent || "Mettre à jour").trim().toLowerCase()}]`;
+    });
+    upd.onclick = () => updSrc?.click();
+    // J'aime : <3 allumé si le titre est dans tes Titres likés.
+    const like = $("bLike");
+    const likeSrc = mirror("like-btn", (src) => {
+      like.hidden = src.hidden;
+      like.classList.toggle("on", src.classList.contains("on"));
+      like.title = src.title;
+    });
+    like.onclick = () => likeSrc?.click();
+    $("bRep").onclick = () => document.getElementById("repeat")?.click();
     $("wMin").onclick = () => this.a.window("min");
     $("wMax").onclick = () => this.a.window("max");
     $("wClose").onclick = () => this.a.window("close");
@@ -1158,6 +1214,10 @@ export class AsciiTheme {
         e.preventDefault();
         sq.focus();
         sq.select();
+        return;
+      }
+      if (e.key === "Escape" && $("thw").classList.contains("open")) {
+        $("thw").classList.remove("open");
         return;
       }
       if (e.key === "Escape") {

@@ -99,7 +99,7 @@ input::placeholder{color:var(--dim)}
 .meta{width:min(100%,48vh,460px);margin-top:10px;text-shadow:0 0 8px #050308,0 0 3px #050308}
 .title{font-size:25px;font-weight:700;letter-spacing:.02em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artist{margin-top:4px;color:var(--dim);font-size:14px}
-.stat{margin-top:12px;font-size:11px;color:var(--dim);line-height:1.7}
+.stat{margin-top:12px;font-size:11px;color:var(--dim);line-height:1.7;display:inline-block;background:rgba(5,3,8,.62);box-shadow:0 0 12px 9px rgba(5,3,8,.62)}
 .stat b{font-weight:400;color:var(--acc)}
 .lnk{cursor:pointer} .lnk:hover{text-decoration:underline;color:#fff}
 .title.gl{animation:rgb .35s steps(2) 1}
@@ -123,7 +123,7 @@ input::placeholder{color:var(--dim)}
 /* pas de paroles : pochette seule, centrée, plus grande */
 .root.nolyrics[data-view=play] .v-play{grid-template-columns:1fr}
 .root.nolyrics .lyrics{display:none}
-.root.nolyrics .frame,.root.nolyrics .meta{width:min(100%,56vh,600px)}
+.root.nolyrics .frame,.root.nolyrics .meta{width:min(100%,52vh,600px)}
 .root.nolyrics .meta{text-align:center}
 .root.nolyrics .title{font-size:28px}
 
@@ -223,7 +223,28 @@ h4{font-size:11px;font-weight:400;letter-spacing:.2em;color:var(--acc);margin:22
   color:var(--acc);font-size:16px;border:1px dashed var(--acc)}
 
 /* ── ajouts pour l'appli (données réelles) ── */
-.thm{height:24px;padding:0 8px;color:var(--acc);border:1px dashed rgba(var(--acc-rgb),.5);font-size:11px;letter-spacing:.08em}
+.thm{height:24px;padding:0 8px;color:var(--acc);border:1px dashed rgba(var(--acc-rgb),.5);font-size:11px;letter-spacing:.08em;white-space:nowrap}
+[hidden]{display:none!important}
+/* menu de thème */
+.thw{position:relative}
+.thw.open .thm{color:#000;background:var(--acc);border-style:solid}
+.tmenu{position:absolute;top:31px;right:0;width:290px;padding:8px;z-index:40;background:rgba(5,3,8,.96);border:1px dashed rgba(var(--acc-rgb),.55);
+  box-shadow:0 0 24px rgba(var(--acc-rgb),.22);display:none}
+.thw.open .tmenu{display:block}
+.tmenu .sh{margin:2px 6px 6px}
+.ti{display:grid;grid-template-columns:34px 1fr;width:100%;text-align:left;padding:7px 6px;color:var(--fg)}
+.ti:hover{background:rgba(var(--acc-rgb),.15)}
+.ti small{grid-column:2;font-size:10px;color:var(--dim)}
+.ti .rd{white-space:pre}
+.ti .rd::before{content:"( )";color:var(--dim)}
+.ti.on{color:var(--acc)}
+.ti.on .rd::before{content:"(•)";color:var(--acc)}
+/* bulle de mise à jour */
+.upd{height:24px;padding:0 9px;color:#000;background:var(--acc);font-size:11px;font-weight:700;letter-spacing:.06em;white-space:nowrap;
+  box-shadow:0 0 14px rgba(var(--acc-rgb),.65);animation:updp 1.6s ease-in-out infinite}
+.upd:hover{background:#fff}
+.upd:disabled{animation:none;cursor:default;opacity:.8}
+@keyframes updp{50%{box-shadow:0 0 4px rgba(var(--acc-rgb),.3)}}
 .thm:hover{color:#000;background:var(--acc);border-style:solid}
 .th.miss{outline:1px dashed var(--faint);outline-offset:-1px}
 .artist.lnk{cursor:pointer} .artist.lnk:hover{text-decoration:underline;color:#fff}
