@@ -3,6 +3,7 @@
 # la signe et publie la version (installateur + latest.json lu par la bulle « Mettre à jour »).
 # La clé de signature n'est jamais dans le code : elle vient du secret TAURI_SIGNING_PRIVATE_KEY du dépôt.
 # Le texte de la mise à jour est le titre du dernier commit, sans le préfixe « Opale X.Y.Z : ».
+# Une version déjà publiée n'est jamais republiée : il faut changer le numéro de version pour publier.
 name: Publier Opale
 
 on:
