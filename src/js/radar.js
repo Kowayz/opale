@@ -13,6 +13,11 @@
 // Environ un titre sur deux vient de tes likes (le premier aussi, pour poser l'ambiance) ; la part
 // de découvertes monte si tu les écoutes en entier, et baisse si tu les passes.
 //
+// Le Radar ne quitte jamais le couloir tout seul : passer un titre veut dire « pas celui-là », pas
+// « change d'ambiance ». Et quand il n'a plus de découverte en réserve dans l'ambiance, il remet des
+// titres phares de ses artistes (laneTrack) plutôt que d'aller piocher dans tes autres styles.
+// Changer d'ambiance, c'est le bouton « Pas mon mood ».
+//
 // - Les découvertes viennent d'abord des « radios » Deezer des artistes que tu apprécies pendant
 //   l'écoute (des titres de la même ambiance, choisis titre par titre) ; un titre présent dans
 //   plusieurs de ces radios passe en premier.
@@ -195,6 +200,22 @@ export class RadarStation {
     return this.lane.get(norm(name)) ?? 0;
   }
 
+  /**
+   * Le cœur du couloir : les artistes qui reviennent dans PLUSIEURS radios de l'ambiance. Un artiste
+   * croisé une seule fois dans une radio (souvent d'un autre style) est au bord : il ne sert pas de repli.
+   */
+  updateCut() {
+    const top = [...this.lane.values()].sort((a, b) => b - a);
+    const ref = top.slice(0, 8).reduce((a, b) => a + b, 0) / Math.max(1, Math.min(8, top.length));
+    const cut = Math.max(1.2, ref * 0.4);
+    // Couloir tout petit (peu de radios) : pas de tri possible, tout le couloir compte.
+    this.cut = top.filter((w) => w >= cut).length >= 10 ? cut : 0.01;
+  }
+
+  isCore(name) {
+    return (this.lane.get(norm(name)) ?? 0) >= (this.cut ?? 0.01);
+  }
+
   /** Une nouvelle graine élargit le couloir avec les artistes de sa radio. */
   async widenLane(name, w) {
     const list = await this.radioFor(name).catch(() => []);
@@ -278,10 +299,11 @@ export class RadarStation {
         const ak = norm(t.artist);
         const key = `${ak}|${norm(cleanTitle(t.title))}`;
         if (this.usedTracks.has(key) || this.trackSeeds.has(key) || this.penalized.has(ak) || (this.artistCount.get(ak) ?? 0) >= 2) return;
-        const c = pool.get(key) ?? { ...t, key, ak, score: 0, seeds: new Set() };
+        const c = pool.get(key) ?? { ...t, key, ak, score: 0, seeds: new Set(), srcs: new Set() };
         c.lane = this.lane.size ? this.lane.get(ak) ?? 0 : 1;
         c.score += src.w * (1 - i / 70) * (ak === srcArtist ? 0.6 : 1);
         c.seeds.add(src.key);
+        c.srcs.add(srcArtist); // radios DIFFÉRENTES qui le recommandent (un titre et son artiste = la même radio, comptée une fois)
         if (src.feat) c.viaFeat = true;
         if (ak === srcArtist) c.ownTrack = true;
         pool.set(key, c);
@@ -293,9 +315,10 @@ export class RadarStation {
     const knownArtists = this.knownSet ?? new Set();
     const coherent = [...pool.values()].filter((c) => {
       c.known = knownArtists.has(c.ak);
-      return c.lane > 0 || c.seeds.size >= 2;
+      // Dans le cœur de l'ambiance, ou recommandé par plusieurs de tes sons ET au moins au bord du couloir.
+      return this.lane.size ? this.isCore(c.ak) || (c.srcs.size >= 2 && c.lane > 0) : true;
     });
-    let list = coherent.filter((c) => c.known || c.seeds.size >= 2 || c.lane >= 1.5);
+    let list = coherent.filter((c) => c.known || c.srcs.size >= 2 || c.lane >= 1.5);
     // Trop peu de candidats « sûrs » (peu d'artistes connus dans ce style) : on élargit un peu.
     if (list.length < n * 3) list = coherent;
     for (const c of list) {
@@ -310,9 +333,11 @@ export class RadarStation {
         sim = rankSim * durSim;
       }
       const affinity = taste.artist(c.artist);
-      c.score *= (1 + 0.8 * (c.seeds.size - 1)) * (1 + Math.min(1, c.lane * 0.35)) * (0.45 + 0.55 * sim) * affinity * (this.lastArtists.has(c.ak) ? 0.6 : 1) * (c.known ? 1.6 : 0.8);
+      // Au bord du couloir (croisé dans une seule radio de l'ambiance) : possible, mais loin derrière le cœur.
+      if (this.lane.size && !this.isCore(c.ak)) c.score *= 0.35;
+      c.score *= (1 + 0.8 * (c.srcs.size - 1)) * (1 + Math.min(1, c.lane * 0.35)) * (0.45 + 0.55 * sim) * affinity * (this.lastArtists.has(c.ak) ? 0.6 : 1) * (c.known ? 1.6 : 0.8);
       // Le modèle entraîné sur tes écoutes ajuste le classement selon les indices qui marchent pour toi.
-      c.x = learner.features({ sources: c.seeds.size, lane: c.lane, rankSim, durSim, affinity, viaFeat: !!c.viaFeat, logRank: c.rank ? Math.log10(c.rank + 1) : 5.5, ownTrack: !!c.ownTrack, known: c.known });
+      c.x = learner.features({ sources: c.srcs.size, lane: c.lane, rankSim, durSim, affinity, viaFeat: !!c.viaFeat, logRank: c.rank ? Math.log10(c.rank + 1) : 5.5, ownTrack: !!c.ownTrack, known: c.known });
       c.p = learner.predict(c.x);
       c.score *= 0.4 + 1.2 * c.p;
     }
@@ -321,7 +346,13 @@ export class RadarStation {
       const near = list.filter((c) => c.seeds.has(this.focus.key) || c.ak === this.focus.artist);
       if (near.length) list = near;
     }
-    if (list.filter((c) => c.seeds.size >= 2).length >= n * 3) list = list.filter((c) => c.seeds.size >= 2);
+    // Les bords du couloir ne sont qu'une épice : s'il reste peu de titres au cœur de l'ambiance, on ne prend
+    // que ceux-là, et le reste viendra des titres phares de ses artistes (voir laneTrack), pas d'à côté.
+    if (this.lane.size) {
+      const core = list.filter((c) => this.isCore(c.ak));
+      if (core.length < n * 2) list = core;
+    }
+    if (list.filter((c) => c.srcs.size >= 2).length >= n * 3) list = list.filter((c) => c.srcs.size >= 2);
     list = list.sort((a, b) => b.score - a.score).slice(0, 24);
     if (this.profile?.size) {
       const genres = await Promise.all(list.map((c) => artistGenre(c.artistId)));
@@ -338,7 +369,7 @@ export class RadarStation {
         artist: c.artist,
         duration: c.duration,
         tier: c.rank > 700000 ? "très connu" : c.rank > 400000 ? "connu" : "confidentiel",
-        note: [c.known ? "artiste qu'il écoute déjà" : "", c.seeds.size >= 2 ? `recommandé par ${c.seeds.size} de ses sons` : ""].filter(Boolean).join(", "),
+        note: [c.known ? "artiste qu'il écoute déjà" : "", c.srcs.size >= 2 ? `recommandé par ${c.srcs.size} de ses sons` : ""].filter(Boolean).join(", "),
       })), Math.min(n + 2, shortlist.length), this.aiContext()).catch(() => null);
       if (picks?.length) ordered = picks.map((pk) => ({ ...shortlist[pk.index], reason: pk.reason }));
     }
@@ -525,6 +556,10 @@ export class RadarStation {
       const ak = norm(t.artist);
       return !this.usedTracks.has(k) && !this.penalized.has(ak) && !this.known.has(ak) && (this.artistCount.get(ak) ?? 0) < 2;
     });
+    // Toujours dans le couloir d'ambiance.
+    if (this.lane.size) {
+      list = list.filter(([, t]) => this.isCore(t.artist));
+    }
     if (!list.length) return null;
     if (this.focus?.left > 0) {
       const near = list.filter(([, t]) => t.from === this.focus.key || t.froms.has(this.focus.key));
@@ -540,6 +575,11 @@ export class RadarStation {
 
   pickArtist() {
     let list = [...this.frontier.entries()].filter(([k]) => !this.used.has(k) && !this.penalized.has(k));
+    // Toujours dans l'ambiance : seulement des artistes du cœur du couloir.
+    // (Avant, à court d'idées, le Radar piochait autour de TOUS tes artistes préférés, tous styles confondus.)
+    if (this.lane.size) {
+      list = list.filter(([k]) => this.isCore(k));
+    }
     if (!list.length) return null;
     // « Plus comme ça » : les prochains viennent des voisins directs de l'artiste choisi.
     if (this.focus?.left > 0) {
@@ -585,15 +625,55 @@ export class RadarStation {
     return null;
   }
 
+  /**
+   * Dernier secours quand l'ambiance n'a plus de découverte en réserve : un titre phare d'un artiste du
+   * couloir (un « classique » de l'ambiance, même déjà connu), plutôt que de partir dans un autre style.
+   */
+  async laneTrack(exclude) {
+    // Les artistes du cœur de l'ambiance ; 3 titres chacun au plus, puis jusqu'à 6 s'il n'y a plus que ça.
+    const pool = [...this.lane.entries()].filter(([k]) => this.isCore(k) && !this.penalized.has(k));
+    let cands = pool.filter(([k]) => (this.artistCount.get(k) ?? 0) < 3);
+    if (!cands.length) cands = pool.filter(([k]) => (this.artistCount.get(k) ?? 0) < 6);
+    for (let tries = 0; tries < 6 && cands.length; tries++) {
+      const weights = cands.map(([k, w]) => w * w * taste.artist(k) / (1 + (this.artistCount.get(k) ?? 0)));
+      let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+      const [k] = cands.splice(Math.max(0, weights.findIndex((w) => (r -= w) <= 0)), 1)[0];
+      try {
+        const a = (await deezer(`/search/artist?q=${encodeURIComponent(k)}&limit=1`))?.data?.[0];
+        if (!a || norm(a.name) !== k) continue;
+        const top = ((await deezer(`/artist/${a.id}/top?limit=10`))?.data ?? []).filter((t) => t.title);
+        // Pas encore joué par le Radar d'abord ; sinon un titre des séances d'avant peut revenir.
+        for (const fresh of [true, false]) {
+          for (const t of top) {
+            const tr = await sp.findTrack(cleanTitle(t.title), a.name).catch(() => null);
+            if (!tr || this.tracks.has(tr.uri) || exclude.has(tr.uri) || this.veryRecent?.has(tr.uri) || (fresh && this.played.has(tr.uri))) continue;
+            this.artistCount.set(k, (this.artistCount.get(k) ?? 0) + 1);
+            this.tracks.set(tr.uri, { id: a.id, name: a.name, key: k, familiar: true, lane: true });
+            this.objects.set(tr.uri, tr);
+            return tr.uri;
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }
+
   /** Un de tes titres likés, de préférence d'un artiste proche de là où le Radar explore. */
   pickFamiliar(exclude) {
     const source = this.familiar?.length ? this.familiar : this.liked ?? [];
     const veryRecent = this.veryRecent ?? new Set();
-    const pool = source.filter((t) => t?.u && t.a?.length && !exclude.has(t.u) && !this.played.has(t.u) && !veryRecent.has(t.u) && !this.tracks.has(t.u) && t.a[0] !== this.lastFamiliar);
-    if (!pool.length) return null;
+    const ok = (t) => t?.u && t.a?.length && !exclude.has(t.u) && !veryRecent.has(t.u) && !this.tracks.has(t.u) && t.a[0] !== this.lastFamiliar;
     // D'abord tes sons d'artistes du couloir d'ambiance (pas un titre d'un tout autre style).
     const laneOf = (t) => Math.max(0, ...t.a.map((k) => this.lane.get(k) ?? 0), ...t.a.map((k) => (this.seeds.has(k) ? 2 : 0)));
+    let pool = source.filter((t) => ok(t) && !this.played.has(t.u));
+    // Tous tes sons de cette ambiance sont déjà passés sur le Radar (séances d'avant) : ils peuvent revenir,
+    // plutôt que de laisser la place à un autre style.
+    if (this.lane.size && pool.filter((t) => t.a.some((k) => this.isCore(k) || this.seeds.has(k))).length < 3) pool = source.filter(ok);
+    if (!pool.length) return null;
     let inMood = this.lane.size ? pool.filter((t) => laneOf(t) > 0) : pool;
+    // Le cœur du couloir (artistes présents dans plusieurs radios, ou graines) passe avant ses bords.
+    const core = inMood.filter((t) => t.a.some((k) => this.isCore(k) || this.seeds.has(k)));
+    if (this.lane.size && core.length >= 3) inMood = core;
     // Pas d'ambiance définie : tes sons du moment. Sinon, mieux vaut une découverte dans l'ambiance qu'un son d'un autre style.
     if (!inMood.length && !this.lane.size) inMood = [...pool].sort((a, b) => (b.w ?? 1) - (a.w ?? 1)).slice(0, 15);
     if (!inMood.length) return null;
@@ -609,6 +689,7 @@ export class RadarStation {
   }
 
   async batch(n, first = false, opts = {}) {
+    this.updateCut();
     // Combien de tes titres dans ce paquet : selon la part de découvertes du moment (environ moitié-moitié),
     // avec toujours au moins une découverte.
     let want = first ? 1 : 0;
@@ -682,6 +763,16 @@ export class RadarStation {
         out.push(tr.uri);
         this.h.onFound?.(tr.uri);
       });
+    }
+    // Plus rien de neuf dans l'ambiance : des titres phares de ses artistes, plutôt qu'un autre style.
+    if (this.lane.size) {
+      const taken = new Set(out);
+      while (out.length < n) {
+        const uri = await this.laneTrack(taken);
+        if (!uri) break;
+        taken.add(uri);
+        out.push(uri);
+      }
     }
     this.count += out.length;
     return out;
@@ -764,12 +855,17 @@ export class RadarStation {
       const near = !this.lane.size || this.inLane(info.name) > 0;
       const obj = this.objects.get(prev.uri);
       if (obj && kind === "full" && near) this.addTrackSeed(obj, info.familiar ? 0.7 : 1);
+      // Un titre passé veut dire « pas celui-là », pas « change d'ambiance » : ses graines baissent un peu,
+      // jamais sous un plancher (sinon quelques skips suffisaient à faire dériver tout le Radar).
+      const cool = (seed, floor) => {
+        const k = kind === "skip" ? 0.9 : kind === "quick" ? 0.8 : 1;
+        if (k < 1) seed.w = Math.max(Math.min(seed.w, floor), seed.w * k);
+      };
       for (const k of info.seeds ?? []) {
         const ts = this.trackSeeds.get(k);
         if (!ts) continue;
         if (kind === "full") ts.w = Math.min(3, ts.w * 1.15);
-        else if (kind === "skip") ts.w *= 0.75;
-        else if (kind === "quick") ts.w *= 0.5;
+        else cool(ts, 0.5);
       }
       if (kind === "full") {
         const fresh = !this.seeds.has(info.key);
@@ -786,8 +882,7 @@ export class RadarStation {
         const s = this.seeds.get(k);
         if (!s) continue;
         if (kind === "full") s.w = Math.min(3, s.w * 1.15);
-        else if (kind === "skip") s.w *= 0.75;
-        else if (kind === "quick") s.w *= 0.5;
+        else cool(s, k === norm(this.anchor) ? 1.2 : 0.5); // l'ancre de la session reste l'ancre
       }
       if (kind === "skip" || kind === "quick") this.artistCount.set(info.key, 2); // plus de titre de cet artiste
       if (info.familiar) {
@@ -1013,7 +1108,8 @@ export class RadarStation {
     const g = await artistGenre(info.id).catch(() => 0);
     if (!g || !this.profile) return;
     const share = this.profile.get(g) ?? 0;
-    if (k < 1 && share > 0.7) return; // ton style principal : on ne le rejette pas pour un seul titre
+    // Le style principal de la session ne se rejette pas pour un titre passé (seulement les styles à côté).
+    if (k < 1 && (share > 0.7 || share >= Math.max(...this.profile.values()))) return;
     this.profile.set(g, Math.min(1, share * k + (k > 1 ? 0.1 : 0)));
   }
 
