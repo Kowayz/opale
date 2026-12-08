@@ -66,9 +66,13 @@ export class ListenStats {
       b.n++;
       b.ms += ms;
       bump(b.t, card.uri, ms);
+      // Heure de la journée (en secondes d'écoute) : pour « tes heures » dans les stats.
+      const hours = (b.h ??= new Array(24).fill(0));
+      hours[new Date(at).getHours()] += Math.round(ms / 1000);
       for (const a of card.artists.slice(0, 3)) bump(b.a, artistKey(a.name), ms);
       if (card.album) bump(b.al, card.album.uri, ms);
     }
+    this.d.hSince ??= Date.now(); // les heures ne sont comptées que depuis cette date
     const m = this.d.meta;
     // Fiches : on garde la meilleure image connue (les écoutes en direct en ont de plus grandes que l'historique).
     const keepImg = (prev, img) => (img && (!prev || !card.small) ? img : prev);

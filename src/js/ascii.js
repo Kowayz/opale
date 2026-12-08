@@ -10,6 +10,7 @@ import * as sp from "./api.js";
 import { fetchLyrics } from "./lyrics.js";
 import { createOpaleAscii } from "./ascii-engine.js";
 import { installMore } from "./ascii-more.js";
+import { installQueue } from "./ascii-queue.js";
 
 const THEME_KEY = "uiTheme";
 export const THEMES = { glass: "Verre", ascii: "ASCII" };
@@ -224,6 +225,7 @@ const TEMPLATE = `
     </div>
     <div class="right">
       <button class="cb tg" id="bLike" title="Ajouter à tes Titres likés" hidden>&lt;3</button>
+      <button class="cb" id="bAddPl" title="Ajouter ce titre à une playlist (sans le liker)" hidden>+pl</button>
       <button class="cb tg" id="bRep" title="Répéter">rep</button>
       <div class="vol" id="vol" title="Volume (molette)"></div>
       <button class="cb tg" id="bBg" title="Fond vivant / noir pur">fond</button>
@@ -750,6 +752,7 @@ export class AsciiTheme {
     // l'accueil « Pour toi » retrouve sa place quand on y revient par « retour »
     if (this.view === "search" && this.$("vSearch").querySelector(".home")) this.homeTop = this.$("vSearch").scrollTop;
     this.homeBack = v === "search" && !push;
+    this.closePicker?.();
     this.view = v;
     this.curArg = arg || null;
     this.root.dataset.view = v;
@@ -775,12 +778,16 @@ export class AsciiTheme {
 
   trackRow(tr, i, play, mixed) {
     const r = el("div", "row" + (tr.playable ? "" : " off"));
-    r.innerHTML = `<span class="n"><span>${pad2(i + 1)}</span></span><span class="t">${esc(tr.name)}${mixed ? `<small>${esc(tr.artists)}${tr.album?.name ? " · " + esc(tr.album.name) : ""}</small>` : ""}</span><span class="ex">${tr.explicit ? '<span class="lt">E</span>' : ""}<button class="lt add" title="Ajouter à la file">+file</button></span><span class="d">${fmt(tr.dur)}</span>`;
+    r.innerHTML = `<span class="n"><span>${pad2(i + 1)}</span></span><span class="t">${esc(tr.name)}${mixed ? `<small>${esc(tr.artists)}${tr.album?.name ? " · " + esc(tr.album.name) : ""}</small>` : ""}</span><span class="ex">${tr.explicit ? '<span class="lt">E</span>' : ""}<span class="ract"><button class="lt apl" title="Ajouter à une playlist (sans liker)">+pl</button><button class="lt add" title="Ajouter à la file">+file</button></span></span><span class="d">${fmt(tr.dur)}</span>`;
     r._uri = tr.uri;
     r.onclick = () => play(tr, i);
     r.querySelector(".add").onclick = (e) => {
       e.stopPropagation();
       this.a.addToQueue(tr);
+    };
+    r.querySelector(".apl").onclick = (e) => {
+      e.stopPropagation();
+      this.openPicker(tr, e.currentTarget);
     };
     return r;
   }
@@ -1076,36 +1083,7 @@ export class AsciiTheme {
     this.markRows();
   }
 
-  // ----- panneau latéral : à suivre + playlists -----
-
-  qItem(tr, onClick, { cur = false, sug = false } = {}) {
-    const d = el("div", "qi" + (cur ? " cur" : ""));
-    d.append(this.thumb(tr.img, 8, 6));
-    d.insertAdjacentHTML(
-      "beforeend",
-      `<div class="qt"><div class="t">${esc(tr.name)}</div><div class="a">${esc(tr.artists)}</div></div>${sug ? '<span class="sg" title="Suggestion de l\'aléatoire intelligent">~sug</span>' : ""}<span class="d">${fmt(tr.dur)}</span>`,
-    );
-    if (onClick) d.onclick = onClick;
-    return d;
-  }
-
-  renderQueue() {
-    if (!this.built) return;
-    const p = this.$("pQueue");
-    p.innerHTML = "";
-    p.append(el("div", "sh", "// EN COURS"));
-    const now = this.queue.now ? T(this.queue.now) : this.cur;
-    if (now) p.append(this.qItem(now, () => this.show("play"), { cur: true, sug: this.a.isSuggestion(now.uri) }));
-    else p.append(el("div", "none", "rien en lecture."));
-    const smart = this.state?.shuffle && this.a.smartOn();
-    p.append(el("div", "sh", `// À SUIVRE${smart ? " · aléatoire intelligent" : ""}`));
-    const entries = this.queue.entries;
-    entries.slice(0, 30).forEach((e, i) => {
-      const tr = T(e.track);
-      if (tr) p.append(this.qItem(tr, () => this.a.playQueueEntry(i), { sug: e.suggested }));
-    });
-    if (!entries.length) p.append(el("div", "none", "[0] la file est vide."));
-  }
+  // ----- panneau latéral : playlists (la file elle-même : voir ascii-queue.js) -----
 
   renderPlaylists() {
     if (!this.built) return;
@@ -1212,12 +1190,21 @@ export class AsciiTheme {
     upd.onclick = () => updSrc?.click();
     // J'aime : <3 allumé si le titre est dans tes Titres likés.
     const like = $("bLike");
+    const addPl = $("bAddPl");
     const likeSrc = mirror("like-btn", (src) => {
       like.hidden = src.hidden;
       like.classList.toggle("on", src.classList.contains("on"));
       like.title = src.title;
+      addPl.hidden = src.hidden;
     });
     like.onclick = () => likeSrc?.click();
+    // +pl : ranger le titre en cours dans une playlist, sans passer par le like (clic droit sur <3 aussi).
+    const openPl = () => this.cur && this.openPicker(this.cur, addPl);
+    addPl.onclick = openPl;
+    like.oncontextmenu = (e) => {
+      e.preventDefault();
+      openPl();
+    };
     $("bRep").onclick = () => document.getElementById("repeat")?.click();
     // DJ Spotify : carte dans les playlists ; pendant qu'il joue, « choisis pour moi » lui fait changer de sélection.
     this.sr.querySelector("#pPl .dj").onclick = () => this.launchDj();
@@ -1294,6 +1281,10 @@ export class AsciiTheme {
         if (e.key === "Escape") this.closeExport();
         return; // fenêtre d'export ouverte : le clavier ne pilote pas la lecture
       }
+      if (e.key === "Escape" && this.pickEl) {
+        this.closePicker();
+        return;
+      }
       if (e.key === "Escape" && $("thw").classList.contains("open")) {
         $("thw").classList.remove("open");
         return;
@@ -1334,3 +1325,5 @@ export class AsciiTheme {
 
 // Menu, réglage « pochette », export, stats, « Pour toi », son réel : voir ascii-more.js.
 installMore(AsciiTheme, { el, esc, pad2, idOf, likedCover, MONO, DJ_CARD });
+// La file (déplacer, retirer, déjà joués) et « ajouter à une playlist » : voir ascii-queue.js.
+installQueue(AsciiTheme, { el, esc, pad2, fmt, T });

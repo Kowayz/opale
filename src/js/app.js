@@ -951,10 +951,15 @@ function renderQueue(data, animate = true) {
   // La file de Spotify, avec tes déplacements / retraits et les suggestions prévues (voir queue-edit.js).
   const entries = overlay.view(data).entries.filter((e) => !isOrphan(e.track.uri)).slice(0, 40);
   S.queueEntries = entries;
-  ascii.onQueue(current, entries.map((e) => ({
-    track: e.track,
-    suggested: e.kind === "smart" || e.kind === "radar" || smart.isSuggestion(e.track?.uri),
-  })));
+  ascii.onQueue(current, entries.map((e) => {
+    const suggested = e.kind === "smart" || e.kind === "radar" || smart.isSuggestion(e.track?.uri);
+    return {
+      track: e.track,
+      suggested,
+      // suggestion déjà dans une de tes playlists : on affiche son nom plutôt que « suggestion »
+      playlist: suggested && e.track?.uri ? plIndex.playlistOf(e.track.uri) : null,
+    };
+  }));
 
   $("queue-empty").hidden = entries.length > 0;
   entries.forEach((entry, idx) => {
@@ -2665,12 +2670,52 @@ const ascii = new AsciiTheme({
   },
   window: (kind) => (kind === "min" ? appWindow.minimize() : kind === "max" ? appWindow.toggleMaximize() : appWindow.close()),
   startDragging: () => appWindow.startDragging().catch(() => {}),
+  // File : déplacer, retirer, « lire ensuite » (mêmes règles que la file du thème Verre).
+  queueMove: (from, to) => {
+    // renvoie false si rien n'a bougé : le thème ASCII remet alors la ligne à sa place
+    if (!S.renderedQueue || from === to) return false;
+    if (S.isDJ) {
+      toast("Pendant le DJ, c'est lui qui choisit l'ordre", 3500, { detail: "Réorganiser la file mettrait fin au DJ.", icon: "dj" });
+      return false;
+    }
+    const f = asciiQueueIndex(from);
+    const t = asciiQueueIndex(to);
+    if (f < 0 || t < 0) return false;
+    overlay.move(S.renderedQueue, f, t);
+    return true;
+  },
+  queueRemove: (idx) => {
+    const i = asciiQueueIndex(idx);
+    if (i >= 0 && S.renderedQueue) overlay.remove(S.renderedQueue, i);
+  },
+  contextUri: () => S.state?.context?.uri ?? null,
+  // Déjà joués : réécouter dans la playlist / l'album d'origine, à partir de ce titre.
+  history: () => S.history,
+  replay: (e) => playUri(e.ctx || e.albumUri || e.uri, e.name, e.ctx || e.albumUri ? e.uri : undefined),
+  // Ajouter un titre à une playlist, sans le liker.
+  playlists: {
+    editable: () => editablePlaylists(),
+    current: () => (S.state?.context?.uri?.startsWith("spotify:playlist:") ? S.state.context.uri.split(":").pop() : null),
+    /** Renvoie « added » ou « already » ; lève une erreur si Spotify refuse. */
+    add: async (track, p) => {
+      if (await sp.playlistHas(p.id, track.uri).catch(() => false)) return "already";
+      await withScopes(PLAYLIST_EDIT_SCOPES, "Valide dans ton navigateur pour pouvoir ajouter des titres à tes playlists.", () => sp.addToPlaylist(p.id, track.uri));
+      const recent = [p.id, ...JSON.parse(localStorage.getItem(RECENT_PL_KEY) || "[]").filter((x) => x !== p.id)].slice(0, 8);
+      localStorage.setItem(RECENT_PL_KEY, JSON.stringify(recent));
+      return "added";
+    },
+  },
   // « Pour toi » (mix du jour, Radar, nouveautés) et « Tes stats » : les mêmes données que le thème Verre.
   forYou,
   stats: {
     store: listenStats,
     profile: () => JSON.parse(localStorage.getItem("profile") || "null"),
-    summary: (scope) => taste.summary(scope),
+    // Ta façon d'écouter pour un mois (« 2026-12 ») ou depuis le début (« all »).
+    habit: (key) => {
+      const months = key === "all" ? Object.values(taste.d.months ?? {}) : [taste.d.months?.[key]].filter(Boolean);
+      const s = months.reduce((acc, m) => ({ n: acc.n + (m.n || 0), full: acc.full + (m.full || 0), skips: acc.skips + (m.skips || 0), skipMs: acc.skipMs + (m.skipMs || 0) }), { n: 0, full: 0, skips: 0, skipMs: 0 });
+      return { n: s.n, fullShare: s.n ? s.full / s.n : 0, avgSkip: s.skips ? s.skipMs / s.skips : 0, skips: s.skips };
+    },
     // Le titre en cours compte déjà (s'il a assez joué) : on l'enregistre avant d'afficher.
     prepare: () => {
       if (S.statCard && !S.statCounted && (S.playedMs ?? 0) >= 30000) {
@@ -2689,6 +2734,17 @@ const ascii = new AsciiTheme({
     renderUiThemes();
   },
 });
+
+/** Place réelle, dans la file d'Opale, de la ligne n° idx affichée par le thème ASCII (retrouvée par son identité). */
+function asciiQueueIndex(idx) {
+  const entry = S.queueEntries?.[idx];
+  if (!entry || !S.renderedQueue) return -1;
+  const entries = overlay.view(S.renderedQueue).entries;
+  if (entry.insert) return entries.findIndex((e) => e.insert?.id === entry.insert.id);
+  const occurrence = S.queueEntries.slice(0, idx).filter((e) => !e.insert && e.track.uri === entry.track.uri).length;
+  let n = 0;
+  return entries.findIndex((e) => !e.insert && e.track.uri === entry.track.uri && n++ === occurrence);
+}
 
 // Choix du thème (menu du compte, thème Verre ; le thème ASCII a le même choix dans son menu).
 function renderUiThemes() {
