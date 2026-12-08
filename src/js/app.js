@@ -2051,6 +2051,9 @@ const radar = new RadarStation({
   onOrphans: (uris) => addOrphans(uris),
   onChange: () => {
     forYou.updateRadar();
+    try {
+      ascii.onRadar(); // le bloc Radar du thème ASCII (pas encore créé au tout début du démarrage)
+    } catch {}
     showMoodActions();
     if (S.state) setText($("context"), contextLine(S.state, S.state.track_window?.current_track));
   },
@@ -2662,13 +2665,32 @@ const ascii = new AsciiTheme({
   },
   window: (kind) => (kind === "min" ? appWindow.minimize() : kind === "max" ? appWindow.toggleMaximize() : appWindow.close()),
   startDragging: () => appWindow.startDragging().catch(() => {}),
+  // « Pour toi » (mix du jour, Radar, nouveautés) et « Tes stats » : les mêmes données que le thème Verre.
+  forYou,
+  stats: {
+    store: listenStats,
+    profile: () => JSON.parse(localStorage.getItem("profile") || "null"),
+    summary: (scope) => taste.summary(scope),
+    // Le titre en cours compte déjà (s'il a assez joué) : on l'enregistre avant d'afficher.
+    prepare: () => {
+      if (S.statCard && !S.statCounted && (S.playedMs ?? 0) >= 30000) {
+        listenStats.record(S.statCard, S.playedMs);
+        S.statCounted = true;
+      }
+    },
+    play: (uri) => {
+      const t = listenStats.d.meta.t[uri];
+      if (t?.album) playUri(t.album, t.name, uri);
+      else playUri(uri, t?.name ?? "ce titre");
+    },
+  },
   onActive: (on) => {
     background.setPlaying(!on && !!S.state && !S.state.paused);
     renderUiThemes();
   },
 });
 
-// Choix du thème (menu du compte, thème Verre ; le thème ASCII a son bouton « [ascii] » dans sa barre).
+// Choix du thème (menu du compte, thème Verre ; le thème ASCII a le même choix dans son menu).
 function renderUiThemes() {
   const box = $("ui-themes");
   box.replaceChildren(

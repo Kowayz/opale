@@ -9,6 +9,7 @@
 import * as sp from "./api.js";
 import { fetchLyrics } from "./lyrics.js";
 import { createOpaleAscii } from "./ascii-engine.js";
+import { installMore } from "./ascii-more.js";
 
 const THEME_KEY = "uiTheme";
 export const THEMES = { glass: "Verre", ascii: "ASCII" };
@@ -144,11 +145,28 @@ const TEMPLATE = `
     <label class="search"><span class="acc">&gt;</span><input id="sq" placeholder="rechercher un titre, un album, un artiste" spellcheck="false" autocomplete="off"><kbd>ctrl+k</kbd></label>
     <button class="upd" id="bUpd" hidden>[↑ mettre à jour]</button>
     <div class="thw" id="thw">
-      <button class="thm" id="bTheme" title="Changer de thème">thème: ascii ▾</button>
+      <button class="thm" id="bTheme" title="Menu : stats, thème, affichage, son, compte">menu ▾</button>
       <div class="tmenu" id="tmenu">
+        <div class="mhead"><span id="mName">opale</span><span class="dim" id="mVer"></span></div>
+        <button class="mi go" id="mStats"><b>tes stats</b><small>tes tops, tes écoutes, ton temps d'écoute</small><i>-&gt;</i></button>
         <div class="sh">// THÈME</div>
         <button class="ti" data-theme="glass"><span class="rd"></span>verre<small>verre dépoli aux couleurs de la pochette</small></button>
         <button class="ti on" data-theme="ascii"><span class="rd"></span>ascii<small>glyphes, prairie, lanterne</small></button>
+        <div class="sh">// AFFICHAGE</div>
+        <div class="mrow" id="mCov" title="Pochette : de très ASCII à très image (glisser, molette, double-clic pour revenir au milieu)">
+          <span class="mk">pochette</span><span class="dim">ascii</span><span class="sl" id="covBar"></span><span class="dim">image</span><span class="mp" id="covPct"></span>
+        </div>
+        <button class="ck" id="mAud" title="Écoute la sortie son du PC pour battre sur la vraie musique. Rien n'est enregistré."><span class="bx"></span>son réel<small id="mAudS"></small></button>
+        <button class="ck" id="mBg"><span class="bx"></span>fond vivant<small>le champ de signes derrière la pochette</small></button>
+        <button class="mi go" id="mExp"><b>exporter la pochette</b><small>image, affiche, texte à coller</small><i>-&gt;</i></button>
+        <div class="sh">// QUALITÉ DU SON</div>
+        <button class="ti" data-sound="hq"><span class="rd"></span>haute qualité<small>l'appli spotify joue en arrière-plan</small></button>
+        <button class="ti" data-sound="light"><span class="rd"></span>léger<small>lecteur intégré, son plus compressé</small></button>
+        <div class="sh">// OPALE</div>
+        <button class="mi" id="mAi"><b>ia claude</b><em id="mAiK"></em></button>
+        <button class="mi" id="mKey"><b>ma clé spotify</b><em id="mKeyK"></em></button>
+        <button class="mi" id="mSpo" hidden><b id="mSpoT">afficher l'appli spotify</b></button>
+        <button class="mi out" id="mOut"><b>se déconnecter</b></button>
       </div>
     </div>
     <div class="win"><button id="wMin" title="Réduire">_</button><button id="wMax" title="Agrandir">□</button><button id="wClose" title="Fermer">×</button></div>
@@ -176,6 +194,7 @@ const TEMPLATE = `
     </div>
     <div class="view v-coll" id="vColl"></div>
     <div class="view v-search" id="vSearch"></div>
+    <div class="view v-stats" id="vStats"></div>
 
     <aside class="side">
       <div class="tabs"><button class="tab on" data-tab="pQueue">à suivre</button><button class="tab" data-tab="pPl">playlists</button></div>
@@ -211,6 +230,24 @@ const TEMPLATE = `
       <button class="cb tg" id="bQueue" title="Panneau latéral : à suivre / playlists">file</button>
     </div>
   </footer>
+</div>
+<div class="note" id="note"></div>
+<div class="dlg" id="dlg">
+  <div class="dbox">
+    <div class="dhd"><span class="sh">// EXPORTER LA POCHETTE</span><button class="lt" id="dClose" title="Fermer (Échap)">x</button></div>
+    <div class="dbody">
+      <div class="dprev" id="dPrev"></div>
+      <div class="dopts">
+        <button class="dopt" data-x="cover"><b>pochette .png</b><small>la pochette en glyphes, carrée, grand format</small></button>
+        <button class="dopt" data-x="poster"><b>affiche .png</b><small>pochette, titre et artiste, format portrait</small></button>
+        <button class="dopt" data-x="scene"><b>scène .png</b><small>ce qu'il y a derrière : fond, pochette, prairie</small></button>
+        <button class="dopt" data-x="copy"><b>copier l'image</b><small>dans le presse-papiers, prête à coller</small></button>
+        <button class="dopt" data-x="text"><b>copier en texte</b><small>la pochette en caractères, pour un message</small></button>
+      </div>
+    </div>
+    <div class="dmsg" id="dMsg"></div>
+    <div class="dfoot">les fichiers vont dans Images\\Opale · échap ferme</div>
+  </div>
 </div>
 <div class="crt"></div>
 </div>`;
@@ -278,6 +315,7 @@ export class AsciiTheme {
       this.host.hidden = false;
       this.eng.start();
       this.syncAll();
+      this.renderMenuState();
       this.timer = setInterval(() => this.tick(), 100);
     } else if (this.built) {
       this.host.hidden = true;
@@ -285,6 +323,7 @@ export class AsciiTheme {
       clearInterval(this.timer);
       this.$("sq").blur();
     }
+    this.audioSync();
     this.a.onActive?.(on);
   }
 
@@ -335,7 +374,7 @@ export class AsciiTheme {
     this.renderQueue();
     this.paused = undefined;
     this.onState(this.state, true);
-    this.show(this.view === "coll" && this.curArg ? "coll" : "play", this.curArg, false);
+    this.show((this.view === "coll" && this.curArg) || this.view === "stats" ? this.view : "play", this.curArg, false);
   }
 
   // ----- données venues de l'appli -----
@@ -586,6 +625,7 @@ export class AsciiTheme {
 
   /** Progression, temps et paroles : 10 fois par seconde tant que le thème est affiché. */
   tick() {
+    this.tickMore();
     const st = this.state;
     if (!st) return;
     const d = st.duration || 0;
@@ -707,6 +747,9 @@ export class AsciiTheme {
   show(v, arg, push = true) {
     if (push && !(v === "search" && this.view === "search")) this.hist.push({ v: this.view, arg: this.curArg });
     if (this.hist.length > 40) this.hist.shift();
+    // l'accueil « Pour toi » retrouve sa place quand on y revient par « retour »
+    if (this.view === "search" && this.$("vSearch").querySelector(".home")) this.homeTop = this.$("vSearch").scrollTop;
+    this.homeBack = v === "search" && !push;
     this.view = v;
     this.curArg = arg || null;
     this.root.dataset.view = v;
@@ -714,6 +757,7 @@ export class AsciiTheme {
     if (v !== "search" && this.sr.activeElement !== sq) sq.value = "";
     if (v === "coll") this.renderColl(arg);
     if (v === "search") this.renderSearch();
+    if (v === "stats") this.renderStats();
     if (v === "play") {
       this.activeLn = -1;
       this.lastF2 = -1;
@@ -950,19 +994,11 @@ export class AsciiTheme {
       this.bestAct = null;
       ++this.searchSeq;
       v.innerHTML = "";
-      const p = el("div", "panel");
-      p.append(el("div", "sq", "tape pour chercher · <b>entrée</b> lance le meilleur résultat · <b>échap</b> ferme"));
-      const dj = el("div", "", DJ_CARD).firstChild;
-      dj.onclick = () => this.launchDj();
-      p.append(dj);
-      const pls = this.libraryList().slice(0, 18);
-      if (pls.length) {
-        p.append(el("h4", "", "// TES PLAYLISTS"));
-        const cs = el("div", "cards");
-        pls.forEach((pl) => cs.append(this.playlistCard(pl)));
-        p.append(cs);
-      }
+      const p = el("div", "panel home");
       v.append(p);
+      this.renderHome(p); // « Pour toi » : Radar, DJ, reprendre, mix du jour, nouveautés, playlists
+      v.scrollTop = this.homeBack ? this.homeTop ?? 0 : 0;
+      this.homeBack = false;
       return;
     }
     this.searchTimer = setTimeout(() => this.runSearch(raw), 260);
@@ -1118,11 +1154,15 @@ export class AsciiTheme {
     };
     $("bShuf").onclick = () => this.a.toggleShuffle();
     $("bLyr").onclick = () => this.a.toggleLyrics();
-    $("bBg").onclick = (e) => {
-      this.bgOn = e.currentTarget.classList.toggle("on");
-      localStorage.setItem("asciiBg", this.bgOn ? "on" : "off");
-      this.eng.setBackground(this.bgOn);
+    // « fond vivant » : même réglage depuis le bouton du bas et depuis le menu
+    this.setBg = (on) => {
+      this.bgOn = on;
+      $("bBg").classList.toggle("on", on);
+      localStorage.setItem("asciiBg", on ? "on" : "off");
+      this.eng.setBackground(on);
+      this.renderMenuState();
     };
+    $("bBg").onclick = () => this.setBg(!this.bgOn);
     $("bQueue").onclick = (e) => {
       this.sideOn = e.currentTarget.classList.toggle("on");
       localStorage.setItem("asciiSide", this.sideOn ? "on" : "off");
@@ -1138,15 +1178,18 @@ export class AsciiTheme {
     const thw = $("thw");
     $("bTheme").onclick = (e) => {
       e.stopPropagation();
-      thw.classList.toggle("open");
+      if (thw.classList.toggle("open")) this.renderMenuState();
     };
-    this.sr.querySelectorAll(".ti").forEach(
+    this.sr.querySelectorAll(".ti[data-theme]").forEach(
       (b) =>
         (b.onclick = () => {
           thw.classList.remove("open");
           this.setTheme(b.dataset.theme);
         }),
     );
+    this.buildMenu(); // stats, réglage « pochette », son réel, export, qualité du son, compte (ascii-more.js)
+    $("dClose").onclick = () => this.closeExport();
+    $("dlg").onclick = (e) => e.target === $("dlg") && this.closeExport();
     this.root.addEventListener("click", (e) => !thw.contains(e.target) && thw.classList.remove("open"));
 
     // Boutons repris du thème Verre (caché mais toujours vivant) : même état, même action, rien n'est dupliqué.
@@ -1237,6 +1280,7 @@ export class AsciiTheme {
 
     addEventListener("keydown", (e) => {
       if (!this.active) return;
+      if (document.querySelector(".key-guide:not([hidden])")) return; // fenêtre « IA Claude » ou « clé Spotify » ouverte par-dessus : elle gère son clavier
       const t = e.composedPath()[0];
       const typing = t?.tagName === "INPUT";
       const k = e.key.toLowerCase();
@@ -1245,6 +1289,10 @@ export class AsciiTheme {
         sq.focus();
         sq.select();
         return;
+      }
+      if ($("dlg").classList.contains("on")) {
+        if (e.key === "Escape") this.closeExport();
+        return; // fenêtre d'export ouverte : le clavier ne pilote pas la lecture
       }
       if (e.key === "Escape" && $("thw").classList.contains("open")) {
         $("thw").classList.remove("open");
@@ -1283,3 +1331,6 @@ export class AsciiTheme {
     });
   }
 }
+
+// Menu, réglage « pochette », export, stats, « Pour toi », son réel : voir ascii-more.js.
+installMore(AsciiTheme, { el, esc, pad2, idOf, likedCover, MONO, DJ_CARD });

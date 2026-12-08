@@ -304,7 +304,64 @@ const CALLBACK_PAGE: &str = r#"<!doctype html><html lang="fr"><head><meta charse
 
 #[cfg(windows)]
 mod thumbbar;
+#[cfg(windows)]
+mod audio;
 mod claude;
+
+/// Thème ASCII : démarre l'écoute de la sortie son du PC (voir audio.rs).
+#[tauri::command]
+fn audio_start(app: tauri::AppHandle) {
+    #[cfg(windows)]
+    audio::start(app);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+/// Thème ASCII : arrête l'écoute de la sortie son.
+#[tauri::command]
+fn audio_stop() {
+    #[cfg(windows)]
+    audio::stop();
+}
+
+/// Enregistre une image (ou un texte) exportée par l'appli dans « Images\Opale ».
+/// `data` est le contenu en base64 ; renvoie le chemin du fichier créé.
+#[tauri::command]
+fn save_export(app: tauri::AppHandle, name: String, data: String) -> Result<String, String> {
+    use base64::Engine;
+    use tauri::Manager;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| format!("Contenu illisible : {e}"))?;
+    if bytes.is_empty() || bytes.len() > 60 * 1024 * 1024 {
+        return Err("Fichier vide ou trop lourd.".into());
+    }
+    let dir = app
+        .path()
+        .picture_dir()
+        .map_err(|e| format!("Dossier Images introuvable : {e}"))?
+        .join("Opale");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
+    // Nom de fichier sûr : ni dossier, ni caractère interdit par Windows.
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " -_.()'&,".contains(c) { c } else { '_' })
+        .collect();
+    let clean = clean.trim_matches(|c: char| c == ' ' || c == '.').to_string();
+    let (stem, ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && matches!(e, "png" | "txt") => (s.to_string(), e.to_string()),
+        _ => (if clean.is_empty() { "Opale".to_string() } else { clean.clone() }, "png".to_string()),
+    };
+    let stem: String = stem.chars().take(90).collect();
+    let mut path = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while path.exists() && n < 500 {
+        path = dir.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("Écriture impossible : {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
 
 /// Boutons de l'aperçu dans la barre des tâches : état lecture / pause et « J'aime ».
 #[tauri::command]
@@ -333,6 +390,9 @@ pub fn run() {
             show_spotify,
             quit_spotify,
             thumb_state,
+            audio_start,
+            audio_stop,
+            save_export,
             claude::claude_key_set,
             claude::claude_key_status,
             claude::claude_key_hint,

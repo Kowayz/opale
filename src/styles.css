@@ -3124,3 +3124,23 @@ body.theme-ascii > .aurora,
 body.theme-ascii > .titlebar,
 body.theme-ascii > #app,
 body.theme-ascii > #amb-prog { display: none !important; }
+/* Fenêtres qui s'ouvrent par-dessus le thème ASCII (IA Claude, clé Spotify, messages) : même habillage que lui. */
+body.theme-ascii .key-guide { background: rgba(3, 2, 6, 0.76); backdrop-filter: none; }
+body.theme-ascii .kg-card,
+body.theme-ascii .toast {
+  border-radius: 0;
+  background: rgba(5, 3, 8, 0.97);
+  border: 1px dashed color-mix(in oklab, var(--accent) 60%, transparent);
+  box-shadow: 0 0 40px color-mix(in oklab, var(--accent) 22%, transparent);
+  backdrop-filter: none;
+}
+body.theme-ascii .kg-card,
+body.theme-ascii .kg-card :not(svg, svg *),
+body.theme-ascii .toast,
+body.theme-ascii .toast :not(svg, svg *) {
+  font-family: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace !important;
+  letter-spacing: 0;
+}
+body.theme-ascii .kg-card :not(.kg-ring, .kg-num, .kg-check, svg, svg *),
+body.theme-ascii .toast :not(svg, svg *) { border-radius: 0 !important; }
+body.theme-ascii .kg-titles h2 { font-size: 20px; font-weight: 700; }

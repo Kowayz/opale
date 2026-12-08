@@ -30,7 +30,13 @@ const cv = opts.canvas, ctx = cv.getContext('2d');
 const slot = opts.slot;
 let DPR = 1, W = 0, H = 0;
 let atlas, layer, lctx, colC, colX, ghost, ghostX;
-const GHOST = 4, GHOST_A = .46;                    // vraie pochette derrière les glyphes : finesse (× la grille) et présence
+const GHOST = 4;                                    // vraie pochette derrière les glyphes : finesse (× la grille)
+let mix = .5;                                       // réglage « pochette » : 0 = que des glyphes · 1 = presque l'image
+const ghostA = () => mix*.92, glyphA = () => mix <= .6 ? 1 : 1 - (mix-.6)*1.2;
+const softenHi = q => { for (let i=0;i<q.length;i+=4){ const m = Math.max(q[i],q[i+1],q[i+2]); if (m > 165){ const k = (165+(m-165)*.5)/m; q[i]*=k; q[i+1]*=k; q[i+2]*=k; } } };
+/* son réel (voir audio.rs) : 16 bandes du grave à l'aigu, lissées ; sans son capté, on retombe sur le tempo fixe */
+const ab = new Float32Array(16); let aud = null, audT = -1e9, audOn = true, live = false, bassAvg = .4, beatCool = 0, loud = 0, lastAudAt = 0;
+const bandAt = d => { const f = Math.max(0, Math.min(14.999, d*15)), i = f|0, k = f-i; return ab[i]*(1-k) + ab[i+1]*k; };
 let acc = [157,123,255], accH = 256;
 let playing = true, energy = 1;
 const mouse = {x:-9999, y:-9999};
@@ -105,9 +111,7 @@ function buildGrid(image){
   ghost.width = cols*GHOST; ghost.height = rows*GHOST; ghostX.imageSmoothingQuality = 'high';
   ghostX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, ghost.width, ghost.height);
   { // hautes lumières adoucies : un fond blanc reste clair sans éblouir sous les glyphes
-    const gd = ghostX.getImageData(0,0,ghost.width,ghost.height), q = gd.data;
-    for (let i=0;i<q.length;i+=4){ const m = Math.max(q[i],q[i+1],q[i+2]); if (m > 165){ const k = (165+(m-165)*.5)/m; q[i]*=k; q[i+1]*=k; q[i+2]*=k; } }
-    ghostX.putImageData(gd,0,0);
+    const gd = ghostX.getImageData(0,0,ghost.width,ghost.height); softenHi(gd.data); ghostX.putImageData(gd,0,0);
   }
   // palette 8×8 de la pochette → teinte du fond vivant (fondu progressif vers palT)
   if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
@@ -193,10 +197,11 @@ function drawGrass(t, cxC, cyC, palRect){
   for (let c=0;c<cols;c++){
     const x = c*GW + GW/2, gy = groundY(x), rb = Math.floor((gy-top)/GH);
     const h1 = hash(c, 11), clump = .5 + .5*Math.sin(c*.07+2)*Math.sin(c*.023+1);
-    const hb = 2 + (((h1%100)/100) * (3 + 7*clump))|0;
+    const sp = live || loud > .02 ? bandAt(Math.abs(x-cxC)/(W*.55)) : 0;
+    const hb = 2 + (((h1%100)/100) * (3 + 7*clump) + sp*(2.5 + ((h1>>5)%3)))|0;
     let w = (Math.sin(x*.012 - t*1.1)*.6 + Math.sin(x*.031 - t*2.3 + 1.7)*.35) * e;
     const gu = Math.max(0, Math.sin(x*.004 - t*.55)), gust = gu*gu*gu*gu*e; w += gust*1.4;       // rafale qui traverse
-    let lit = gust*.45 + kick*.14;
+    let lit = gust*.45 + kick*.14 + sp*.3;
     const dxm = x - mouse.x;
     if (dxm > -90 && dxm < 90 && mouse.y > gy-180 && mouse.y < gy+70) w += (dxm<0?-1:1)*(1-Math.abs(dxm)/90)*2.4;   // l'herbe s'écarte du curseur
     const ddx = x-cxC, ddy = gy-cyC, dC = Math.sqrt(ddx*ddx+ddy*ddy);
@@ -234,13 +239,17 @@ function frame(now){
   requestAnimationFrame(frame);
   if (document.hidden || now-last < 31) return;
   const dt = Math.min(.08, (now-last)/1000); last = now; const t = now/1000; tick = (t*7)|0;
-  energy += ((playing?1:.12)-energy)*Math.min(1,dt*2.5);
+  energy += ((live ? Math.min(1.25, .3 + loud*2.2) : playing ? 1 : .12)-energy)*Math.min(1,dt*2.5);
   measure(false);
   fpsA += (1/dt - fpsA)*.05; frameNo++;
   doBg = frameNo%3 === 0 || !nBg; doGr = frameNo%2 === 0 || !nGr;
   if (logoEl) logoEl.style.setProperty('--k', kick.toFixed(2));          // le logo bat sur le temps
-  // pulsation au tempo : coup à chaque temps, onde depuis la pochette à chaque mesure
-  if (playing){ beatPh += dt*bpm/60; if (beatPh >= 1){ beatPh -= 1; kick = 1; if (++bar % 4 === 0) rings.push({r:40, a:1}); } }
+  // son réel capté : les bandes suivent la musique, la pulsation vient des vraies basses (voir setAudio)
+  live = audOn && !!aud && now - audT < 500 && aud.l > 3;
+  if (live){ let m = 0; for (let i=0;i<16;i++){ const v = aud.b[i]/255; ab[i] += (v-ab[i])*(v > ab[i] ? .6 : .16); m += ab[i]; } loud += (m/16 - loud)*.2; }
+  else { for (let i=0;i<16;i++) ab[i] *= .9; loud *= .9;
+    // sinon, pulsation au tempo : coup à chaque temps, onde depuis la pochette à chaque mesure
+    if (playing){ beatPh += dt*bpm/60; if (beatPh >= 1){ beatPh -= 1; kick = 1; if (++bar % 4 === 0) rings.push({r:40, a:1}); } } }
   kick *= Math.exp(-dt*6.5);
   for (let q=rings.length-1;q>=0;q--){ rings[q].r += 430*dt; rings[q].a -= dt*.5; if (rings[q].a <= 0) rings.splice(q,1); }
   const vis = rect.w > 20, cxC = vis ? rect.x+rect.w/2 : W/2, cyC = vis ? rect.y+rect.h/2 : H*.42;
@@ -395,11 +404,11 @@ function frame(now){
 
     const dw = cols*CW, dh = rows*CH, ox = rect.x + (rect.w-dw)/2, oy = rect.y + (rect.h-dh)/2;
     // image fantôme (suit l'apparition / la désagrégation)
-    if (ghost){
+    if (ghost && mix > .01){
       const gv = ph === 'in' ? Math.max(0, p*1.6-.6) : ph === 'out' ? Math.max(0, 1-p*2.2) : 1;
       if (gv > 0){
         // l'image respire avec le tempo et glisse à contre-sens des glyphes (profondeur)
-        const ga = GHOST_A*gv*(1 + .07*Math.sin(t*1.1)) + .1*kick*gv, gx = tiltX*3.5, gy = tiltY*2.6;
+        const ga = ghostA()*gv*(1 + .07*Math.sin(t*1.1)) + .1*kick*gv*Math.min(1, mix*4), gx = tiltX*3.5, gy = tiltY*2.6;
         ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, dw, dh); ctx.clip();
         ctx.globalCompositeOperation = 'screen';      // le noir de la pochette reste transparent : pas de plaque sombre derrière les glyphes
         ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -409,7 +418,7 @@ function frame(now){
         for (let k=0;k<3;k++){
           const hb = (.16 - k*.05)*gh, y0 = sp*gh - hb/2, a0 = Math.max(0, y0), a1 = Math.min(gh, y0+hb);
           if (a1 <= a0) continue;
-          ctx.globalAlpha = .1*gv;
+          ctx.globalAlpha = .1*gv*Math.min(1, mix*3);
           ctx.drawImage(ghost, 0, a0, gw, a1-a0, ox+gx-4, oy+gy-4 + a0/gh*(dh+8), dw+8, (a1-a0)/gh*(dh+8));
         }
         ctx.restore(); ctx.globalAlpha = 1;
@@ -425,17 +434,19 @@ function frame(now){
       haloX.filter = 'blur(1.4px)'; haloX.drawImage(layer, 4, 4, hw-8, hh-8); haloX.filter = 'none';   // flou sur une image minuscule : négligeable
     }
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.globalAlpha = Math.min(1, .62 + .3*kick);
+    const gA = glyphA();
+    ctx.globalAlpha = Math.min(1, .62 + .3*kick)*gA;
     { const sx = dw/(halo.width-8), sy = dh/(halo.height-8); ctx.drawImage(halo, ox-4*sx, oy-4*sy, halo.width*sx, halo.height*sy); }
     ctx.globalAlpha = 1;
     if (glitchT > 0){
       // décrochage : bandes décalées + images fantômes
-      ctx.globalAlpha = .55; ctx.drawImage(layer, ox-4, oy, dw, dh); ctx.drawImage(layer, ox+4, oy, dw, dh); ctx.globalAlpha = 1;
+      ctx.globalAlpha = .55*gA; ctx.drawImage(layer, ox-4, oy, dw, dh); ctx.drawImage(layer, ox+4, oy, dw, dh); ctx.globalAlpha = gA;
       for (let b=0;b<5;b++){
         const by = (hash(b,tick)%rows)*CH, bh = (1+hash(b,tick+1)%4)*CH, off = (hash(b,tick+2)%40)-20;
         ctx.drawImage(layer, 0, by*DPR, layer.width, bh*DPR, ox+off, oy+by, dw, bh);
       }
-    } else ctx.drawImage(layer, ox, oy, dw, dh);
+    } else { ctx.globalAlpha = gA; ctx.drawImage(layer, ox, oy, dw, dh); }
+    ctx.globalAlpha = 1;
     // front d'apparition en blanc
     for (let k=0;k<front.length;k+=3) ctx.drawImage(atlas, front[k+2]*aw, 0, aw, ah, ox+front[k]*CW, oy+front[k+1]*CH, CW, CH);
     ctx.globalCompositeOperation = 'source-over';
@@ -452,7 +463,7 @@ function frame(now){
       ctx.fillStyle = `rgba(${q.c},${Math.min(1,q.life*1.4)})`; ctx.fillText(q.g, q.x, q.y);
     }
   }
-  statT -= dt; if (statT < 0){ statT = .5; const tb = opts.tagBR; if (tb && grid) tb.textContent = `${grid.cols}×${grid.rows} · ${nBg+nGr+nCv} glyphes à l'écran · ${Math.round(fpsA)} ips`; }
+  statT -= dt; if (statT < 0){ statT = .5; const tb = opts.tagBR; if (tb && grid) tb.textContent = `${grid.cols}×${grid.rows} · ${nBg+nGr+nCv} glyphes à l'écran · ${Math.round(fpsA)} ips${live ? ' · ♪ son réel' : ''}`; }
 }
 
 let onSwap = null;
@@ -487,12 +498,77 @@ const api = {
     tx.globalCompositeOperation = 'source-in'; tx.imageSmoothingEnabled = false; tx.drawImage(sc, 0, 0, tc.width, tc.height);
     // la vraie image dessous : très présente sur une petite vignette (sinon illisible), discrète sur une grande
     tx.globalCompositeOperation = 'destination-over'; tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high';
-    tx.globalAlpha = Math.max(.34, Math.min(.78, .9 - cols*.014));
+    tx.globalAlpha = Math.max(.08, Math.min(.96, Math.max(.34, Math.min(.78, .9 - cols*.014))*(.3 + 1.4*mix)));
     tx.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, tc.width, tc.height);
     tx.globalAlpha = 1; tx.globalCompositeOperation = 'source-over';
     return tc;
   },
   setBackground(m){ bgMode = m ? 1 : 0; },   // 1 = fond vivant · 0 = noir pur
+  setCoverMix(v){ mix = Math.max(0, Math.min(1, +v || 0)); forceCv = true; },   // 0 = très ASCII · 1 = très image
+  coverMix(){ return mix; },
+  /* Son réel : une trame { b: 16 niveaux 0-255 du grave à l'aigu, l: niveau global } une trentaine de fois par seconde. */
+  setAudio(f){
+    if (!f || !f.b || f.b.length < 16) return;
+    const now = performance.now(), dtA = Math.min(.2, (now-lastAudAt)/1000); lastAudAt = now;
+    aud = f; audT = now;
+    if (!audOn || f.l <= 3) return;
+    // coup de grosse caisse : les basses dépassent nettement leur moyenne récente
+    const bass = (f.b[0]*.8 + f.b[1] + f.b[2]*.7)/637;
+    beatCool -= dtA;
+    if (bass > bassAvg*1.22 + .07 && bass > .34 && beatCool <= 0){
+      const st = Math.min(1, .5 + (bass-bassAvg)*1.7);
+      kick = Math.max(kick, st); beatCool = .19;
+      if (st > .8 && (++bar % 2 === 0)) rings.push({r:40, a:Math.min(1, st)});
+    }
+    bassAvg += (bass-bassAvg)*Math.min(1, dtA*3);
+  },
+  setAudioEnabled(b){ audOn = !!b; },
+  audioLive(){ return live; },
+  scene(){ return cv; },                      // la scène en cours (fond, pochette, prairie), pour une capture
+  source(){ return src; },
+  accent(){ return acc.slice(); },
+  /* Pochette en glyphes, en grand, pour l'export : image fixe (ni lentille ni pulsation), plus fine que l'écran. */
+  still({cols = 110, px = 3, mix: m = mix} = {}){
+    if (!src) return null;
+    const rows = Math.max(8, Math.round(cols*CW/CH)), cw = CW*px, ch = CH*px, Wd = cols*cw, Hd = rows*ch;
+    const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, sq = Math.min(iw,ih), sx0 = (iw-sq)/2, sy0 = (ih-sq)/2;
+    const sc = document.createElement('canvas'); sc.width = cols; sc.height = rows; const sx = sc.getContext('2d', {willReadFrequently:true});
+    sx.fillStyle = '#000'; sx.fillRect(0,0,cols,rows); sx.imageSmoothingQuality = 'high'; sx.drawImage(src, sx0, sy0, sq, sq, 0, 0, cols, rows);
+    const d = sx.getImageData(0,0,cols,rows), p = d.data, lum = tone(p, cols*rows), RN = RAMP.length;
+    // glyphes blancs, puis la couleur de chaque cellule plaquée dessus
+    const gl = document.createElement('canvas'); gl.width = Wd; gl.height = Hd; const g = gl.getContext('2d');
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${Math.round(7.6*px)}px ${FF}`;
+    let n = 0;
+    for (let y=0;y<rows;y++)
+      for (let x=0;x<cols;x++){ const gi = Math.min(RN-1, (lum[y*cols+x]*(RN-.01))|0); if (gi > 0){ g.fillText(RAMP[gi], x*cw + cw/2, y*ch + ch/2 + .5); n++; } }
+    sx.putImageData(d,0,0);
+    g.globalCompositeOperation = 'source-in'; g.imageSmoothingEnabled = false; g.drawImage(sc, 0, 0, Wd, Hd);
+    const out = document.createElement('canvas'); out.width = Wd; out.height = Hd; const o = out.getContext('2d');
+    o.fillStyle = '#050308'; o.fillRect(0,0,Wd,Hd);
+    if (m > .01){                               // la vraie pochette dessous, hautes lumières adoucies
+      const gh = document.createElement('canvas'); gh.width = Math.min(Wd, 1200); gh.height = Math.min(Hd, 1200); const gx = gh.getContext('2d', {willReadFrequently:true});
+      gx.imageSmoothingQuality = 'high'; gx.drawImage(src, sx0, sy0, sq, sq, 0, 0, gh.width, gh.height);
+      const gd = gx.getImageData(0,0,gh.width,gh.height); softenHi(gd.data); gx.putImageData(gd,0,0);
+      o.globalCompositeOperation = 'screen'; o.globalAlpha = Math.min(1, m*.92); o.imageSmoothingQuality = 'high'; o.drawImage(gh, 0, 0, Wd, Hd);
+    }
+    const gA = m <= .6 ? 1 : 1 - (m-.6)*1.2;
+    o.globalCompositeOperation = 'lighter';
+    o.globalAlpha = .5*gA; o.filter = `blur(${Math.round(3*px)}px)`; o.drawImage(gl, 0, 0); o.filter = 'none';      // lueur
+    o.globalAlpha = gA; o.drawImage(gl, 0, 0);
+    o.globalAlpha = 1; o.globalCompositeOperation = 'source-over';
+    return {canvas: out, cols, rows, glyphs: n};
+  },
+  /* La pochette en caractères, à coller n'importe où (un caractère fait environ deux fois sa largeur en hauteur). */
+  text(cols = 72){
+    if (!src) return '';
+    const rows = Math.max(4, Math.round(cols*.5)), R = " .,:;-=+*x%#&$@";
+    const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, sq = Math.min(iw,ih);
+    const sc = document.createElement('canvas'); sc.width = cols; sc.height = rows; const sx = sc.getContext('2d', {willReadFrequently:true});
+    sx.fillStyle = '#000'; sx.fillRect(0,0,cols,rows); sx.imageSmoothingQuality = 'high'; sx.drawImage(src, (iw-sq)/2, (ih-sq)/2, sq, sq, 0, 0, cols, rows);
+    const p = sx.getImageData(0,0,cols,rows).data, lum = tone(p, cols*rows), out = [];
+    for (let y=0;y<rows;y++){ let line = ''; for (let x=0;x<cols;x++) line += R[Math.min(R.length-1, (lum[y*cols+x]*(R.length-.01))|0)]; out.push(line.replace(/\s+$/, '')); }
+    return out.join('\n');
+  },
 };
 
 api.start = () => {
