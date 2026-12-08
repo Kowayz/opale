@@ -30,7 +30,7 @@ const cv = opts.canvas, ctx = cv.getContext('2d');
 const slot = opts.slot;
 let DPR = 1, W = 0, H = 0;
 let atlas, layer, lctx, colC, colX, ghost, ghostX;
-const GHOST = 3, GHOST_A = .26;                    // image fantôme derrière la pochette : finesse (× la grille) et opacité
+const GHOST = 4, GHOST_A = .46;                    // vraie pochette derrière les glyphes : finesse (× la grille) et présence
 let acc = [157,123,255], accH = 256;
 let playing = true, energy = 1;
 const mouse = {x:-9999, y:-9999};
@@ -101,9 +101,14 @@ function buildGrid(image){
   const lum = tone(p, n);
   colX.putImageData(d,0,0);
   // image fantôme : la vraie pochette, très atténuée, glissée derrière les glyphes (on la reconnaît mieux)
-  if (!ghost){ ghost = document.createElement('canvas'); ghostX = ghost.getContext('2d'); }
+  if (!ghost){ ghost = document.createElement('canvas'); ghostX = ghost.getContext('2d', {willReadFrequently:true}); }
   ghost.width = cols*GHOST; ghost.height = rows*GHOST; ghostX.imageSmoothingQuality = 'high';
   ghostX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, ghost.width, ghost.height);
+  { // hautes lumières adoucies : un fond blanc reste clair sans éblouir sous les glyphes
+    const gd = ghostX.getImageData(0,0,ghost.width,ghost.height), q = gd.data;
+    for (let i=0;i<q.length;i+=4){ const m = Math.max(q[i],q[i+1],q[i+2]); if (m > 165){ const k = (165+(m-165)*.5)/m; q[i]*=k; q[i+1]*=k; q[i+2]*=k; } }
+    ghostX.putImageData(gd,0,0);
+  }
   // palette 8×8 de la pochette → teinte du fond vivant (fondu progressif vers palT)
   if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
              palT = document.createElement('canvas'); palT.width = palT.height = 8; palTX = palT.getContext('2d'); }
@@ -392,7 +397,23 @@ function frame(now){
     // image fantôme (suit l'apparition / la désagrégation)
     if (ghost){
       const gv = ph === 'in' ? Math.max(0, p*1.6-.6) : ph === 'out' ? Math.max(0, 1-p*2.2) : 1;
-      if (gv > 0){ ctx.globalAlpha = GHOST_A*gv; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(ghost, ox, oy, dw, dh); ctx.globalAlpha = 1; }
+      if (gv > 0){
+        // l'image respire avec le tempo et glisse à contre-sens des glyphes (profondeur)
+        const ga = GHOST_A*gv*(1 + .07*Math.sin(t*1.1)) + .1*kick*gv, gx = tiltX*3.5, gy = tiltY*2.6;
+        ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, dw, dh); ctx.clip();
+        ctx.globalCompositeOperation = 'screen';      // le noir de la pochette reste transparent : pas de plaque sombre derrière les glyphes
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.globalAlpha = Math.min(1, ga); ctx.drawImage(ghost, ox+gx-4, oy+gy-4, dw+8, dh+8);
+        // balayage : une bande lumineuse descend lentement et révèle un peu plus l'image à son passage
+        const sp = ((t*.11) % 1.5) - .25, gh = ghost.height, gw = ghost.width;
+        for (let k=0;k<3;k++){
+          const hb = (.16 - k*.05)*gh, y0 = sp*gh - hb/2, a0 = Math.max(0, y0), a1 = Math.min(gh, y0+hb);
+          if (a1 <= a0) continue;
+          ctx.globalAlpha = .1*gv;
+          ctx.drawImage(ghost, 0, a0, gw, a1-a0, ox+gx-4, oy+gy-4 + a0/gh*(dh+8), dw+8, (a1-a0)/gh*(dh+8));
+        }
+        ctx.restore(); ctx.globalAlpha = 1;
+      }
     }
     // halo
     ctx.globalCompositeOperation = 'lighter';
