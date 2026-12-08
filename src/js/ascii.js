@@ -132,13 +132,7 @@ const TEMPLATE = `
 <div class="app">
   <header class="bar" id="bar">
     <div class="logo" id="logo" title="Opale — retour au lecteur">
-      <span class="em">
-        <i class="ring"></i><i class="arc"></i>
-        <svg viewBox="0 0 24 24">
-          <path class="pl" d="M9.6 7.6v8.8l7-4.4z"/>
-          <g class="pa"><rect x="8.3" y="7.4" width="2.6" height="9.2" rx="1.1"/><rect x="13.1" y="7.4" width="2.6" height="9.2" rx="1.1"/></g>
-        </svg>
-      </span>
+      <canvas class="orb" id="orb" width="40" height="40"></canvas>
       <span class="wm" id="wm">OPALE</span><span class="wcur"></span>
       <span class="lst" id="lst">// pause</span>
     </div>

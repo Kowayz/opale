@@ -37,29 +37,15 @@ input::placeholder{color:var(--dim)}
 .bar{display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px dashed var(--faint);
   background:linear-gradient(rgba(5,3,8,.88),rgba(5,3,8,.5))}
 .logo{--k:0;display:flex;align-items:center;gap:11px;cursor:pointer;margin-left:2px}
-/* emblème : anneau gradué irisé qui tourne, comète blanche, symbole lecture/pause qui bat sur le temps */
-.em{position:relative;width:28px;height:28px;flex:none;filter:drop-shadow(0 0 calc(4px + 5px*var(--k)) rgba(var(--acc-rgb),.85))}
-.em i{position:absolute;inset:0;border-radius:50%}
-.em .ring{background:conic-gradient(var(--acc),var(--acc2),#fff,var(--acc3),var(--acc),var(--acc2),var(--acc3),var(--acc));
-  -webkit-mask:radial-gradient(circle,transparent 9.6px,#000 10.2px,#000 13.2px,transparent 13.8px),repeating-conic-gradient(#000 0 9deg,transparent 9deg 15deg);
-  -webkit-mask-composite:source-in;mask:radial-gradient(circle,transparent 9.6px,#000 10.2px,#000 13.2px,transparent 13.8px),repeating-conic-gradient(#000 0 9deg,transparent 9deg 15deg);
-  mask-composite:intersect;animation:spin 16s linear infinite}
-.em .arc{background:conic-gradient(from 0deg,transparent 0 250deg,rgba(255,255,255,.2) 290deg,#fff 356deg,transparent 360deg);
-  -webkit-mask:radial-gradient(circle,transparent 7.2px,#000 7.7px,#000 8.6px,transparent 9.1px);mask:radial-gradient(circle,transparent 7.2px,#000 7.7px,#000 8.6px,transparent 9.1px);
-  animation:spin 2.6s linear infinite}
-.root.paused .em .arc,.root.paused .em .ring{animation-play-state:paused}
-.em svg{position:absolute;inset:0;width:100%;height:100%;transform:scale(calc(.74 + .2*var(--k)))}
-.em .pl{fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round;transition:opacity .2s,transform .25s;transform-origin:12px 12px}
-.em .pa{fill:#fff;opacity:0;transition:opacity .2s,transform .25s;transform-origin:12px 12px;transform:scale(.4)}
-.root.paused .em .pl{opacity:0;transform:scale(.4)} .root.paused .em .pa{opacity:1;transform:none}
-/* mot : net, large, reflets d'opale qui glissent ; se déchiffre à chaque changement de titre */
-.wm{font-size:18px;font-weight:800;letter-spacing:.36em;margin-right:-.36em;white-space:nowrap;width:4.86em;
-  background:linear-gradient(100deg,#fff 0%,var(--acc) 22%,var(--acc2) 40%,#fff 50%,var(--acc3) 62%,var(--acc) 80%,#fff 100%);background-size:260% 100%;
-  -webkit-background-clip:text;background-clip:text;color:transparent;animation:irid 8s linear infinite;
-  filter:drop-shadow(0 0 calc(5px + 4px*var(--k)) rgba(var(--acc-rgb),.7))}
+/* emblème : une petite opale dessinée en glyphes (voir drawOrb), qui bat sur le temps */
+.orb{width:40px;height:40px;flex:none;margin:0 -3px 0 -5px;filter:drop-shadow(0 0 calc(3px + 5px*var(--k)) rgba(var(--acc-rgb),.75))}
+.root.paused .orb{opacity:.7}
+/* mot : net et blanc, il se déchiffre à chaque changement de titre */
+.wm{font-size:17px;font-weight:800;letter-spacing:.34em;margin-right:-.34em;white-space:nowrap;width:4.7em;color:#fff;
+  text-shadow:0 0 calc(6px + 6px*var(--k)) rgba(var(--acc-rgb),.55)}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes irid{to{background-position:-260% 0}}
-.wm.gl{animation:irid 8s linear infinite,wgl .34s steps(2) 1}
+.wm.gl{animation:wgl .34s steps(2) 1}
 @keyframes wgl{30%{filter:drop-shadow(-3px 0 #ff2350) drop-shadow(3px 0 #22e6ff);transform:translateX(2px)}
   60%{filter:drop-shadow(3px 0 #ff2350) drop-shadow(-3px 0 #22e6ff);transform:translateX(-2px)}}
 .wcur{width:8px;height:17px;background:var(--acc);box-shadow:0 0 8px var(--acc);animation:blink 1.1s steps(1) infinite;margin-left:-2px}

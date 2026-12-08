@@ -1232,7 +1232,58 @@ export function installMore(Theme, u) {
   };
 
   /** Appelé dix fois par seconde par le thème : petites animations de ces pages. */
+  // ───────────────────────── l'emblème : une opale en glyphes ─────────────────────────
+  // Une petite sphère dessinée en caractères (comme les pochettes) : la lumière tourne autour, les
+  // reflets glissent entre les teintes de la pochette, et elle bat avec le son.
+  const ORB = { cols: 10, rows: 7, cw: 3.9, ch: 5.3, ramp: " .:-=+*#%@" };
+  P.drawOrb = function (now = performance.now()) {
+    const cv = this.$("orb");
+    if (!cv) return;
+    if (this.orbAt && now - this.orbAt < 66) return; // ~15 images/s suffisent
+    this.orbAt = now;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const W = 40;
+    if (cv.width !== W * dpr) cv.width = cv.height = W * dpr;
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, W);
+    g.font = `700 6.6px ${u.MONO}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    // la sphère ne tourne que pendant la lecture (elle garde sa pose en pause)
+    if (!this.paused) this.orbT = (this.orbT ?? 0) + 0.066;
+    const t = this.orbT ?? 0;
+    const k = parseFloat(this.$("logo").style.getPropertyValue("--k")) || 0;
+    const [r0, g0, b0] = this.eng.accent();
+    const mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0);
+    let h = 0;
+    if (mx !== mn) h = mx === r0 ? ((g0 - b0) / (mx - mn)) % 6 : mx === g0 ? (b0 - r0) / (mx - mn) + 2 : (r0 - g0) / (mx - mn) + 4;
+    h = (h * 60 + 360) % 360;
+    const lx = Math.cos(t * 0.9) * 0.75, ly = -0.45 + Math.sin(t * 0.5) * 0.2, lz = 0.6;
+    const ll = Math.hypot(lx, ly, lz);
+    const x0 = (W - ORB.cols * ORB.cw) / 2, y0 = (W - ORB.rows * ORB.ch) / 2;
+    for (let y = 0; y < ORB.rows; y++) {
+      for (let x = 0; x < ORB.cols; x++) {
+        const nx = (x + 0.5 - ORB.cols / 2) / (ORB.cols / 2), ny = (y + 0.5 - ORB.rows / 2) / (ORB.rows / 2);
+        const rr = nx * nx + ny * ny;
+        if (rr > 1.02) continue;
+        const nz = Math.sqrt(Math.max(0, 1 - rr));
+        const dif = Math.max(0, (nx * lx + ny * ly + nz * lz) / ll);
+        // « feu » de l'opale : des veines de couleur qui glissent à l'intérieur
+        const fire = 0.5 + 0.5 * Math.sin(nx * 4.2 + t * 1.1 + Math.sin(ny * 5.1 - t * 0.7) * 1.6);
+        const lum = Math.min(1, 0.12 + dif * 0.75 + fire * 0.22 * nz + (1 - nz) * 0.1 + k * 0.18);
+        const ch = ORB.ramp[Math.min(ORB.ramp.length - 1, Math.floor(lum * ORB.ramp.length))];
+        if (ch === " ") continue;
+        // teintes voisines de celle de la pochette (reflets d'opale), blanc au point de lumière
+        const hue = (h + (fire - 0.5) * 64 + (1 - nz) * 22 + 360) % 360;
+        g.fillStyle = dif > 0.9 ? "#fff" : `hsl(${hue} ${92 - dif * 45}% ${40 + lum * 44}%)`;
+        g.fillText(ch, x0 + (x + 0.5) * ORB.cw, y0 + (y + 0.5) * ORB.ch);
+      }
+    }
+  };
+
   P.tickMore = function () {
+    this.drawOrb();
     if (this.view === "search" && this.radarEl?.isConnected) this.drawRadar();
     if (this.view === "stats" && this.statBig?.done) this.drawBig();
     if (this.$("thw").classList.contains("open")) this.renderMenuState();
