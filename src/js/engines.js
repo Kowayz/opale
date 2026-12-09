@@ -268,6 +268,7 @@ export class DesktopEngine {
         current_track: {
           id: it.id,
           uri: it.uri,
+          linked_from: it.linked_from, // Spotify a joué une autre version que celle demandée (le Radar s'y retrouve)
           name: it.name,
           artists: it.artists ?? (it.show ? [{ name: it.show.name }] : []),
           album: {

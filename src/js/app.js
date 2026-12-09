@@ -771,6 +771,10 @@ function render(state, pb) {
     S.statCounted = false;
     S.playedMs = 0;
     S.trackId = track?.id;
+    S.nextPresses = 0;
+    // Spotify joue parfois une autre version (autre identifiant) que celle qu'Opale a envoyée : la file suit.
+    const sentAs = radar.origin(track) ?? track?.linked_from?.uri;
+    if (sentAs && sentAs !== track.uri) overlay.rename(sentAs, track.uri);
     // Titre retiré de la file par toi : on le saute tout de suite (sauf pendant un saut en rafale).
     if (!S.skipping && overlay.onTrack(track?.uri) === "skip") {
       S.engine.next();
@@ -1932,11 +1936,13 @@ function planRadar(tracks) {
     overlay.insertAfter(anchor, t, "radar", { currentUri });
     anchor = t.uri;
   }
+  if (currentUri) overlay.fire(currentUri); // deux titres d'avance chez Spotify (voir queue-edit.js)
   redrawQueue();
 }
 
 // Radar Opale : radio de découvertes sans fin (voir radar.js).
 // IA Claude : disponible si une clé est enregistrée et l'option activée (mis à jour au démarrage et quand ça change).
+S.userQueued = new Set(); // titres que tu as ajoutés toi-même à la file de Spotify
 S.aiReady = false;
 async function refreshAi() {
   S.aiReady = await ai.available();
@@ -2063,6 +2069,19 @@ const radar = new RadarStation({
     if (S.state) setText($("context"), contextLine(S.state, S.state.track_window?.current_track));
   },
   onError: (e) => console.warn("radar", e),
+  // Le Radar s'est arrêté de lui-même (autre chose s'est mis à jouer) : on le dit, il ne disparaît plus en silence.
+  // Spotify a enchaîné tout seul pendant le Radar : on saute ce titre pour revenir au prochain du Radar
+  // (sauf si c'est toi qui l'as mis dans la file).
+  onIntruder: (track) => {
+    if (S.userQueued.has(track.uri)) return;
+    // Le prochain titre du Radar pas encore envoyé part chez Spotify et on y passe ; s'ils y sont tous déjà, on passe.
+    const ins = overlay.inserts.find((i) => i.kind === "radar" && !i.sent);
+    if (ins) overlay.playNow(ins, () => S.engine.next());
+    else if ([...overlay.expected.keys()].some((u) => radar.tracks.has(u))) S.engine.next();
+    else return;
+    scheduleQueueRefresh(1200);
+  },
+  onAutoStop: () => toast("Le Radar s'est arrêté", 6000, { detail: "Autre chose s'est mis à jouer. Relance-le depuis « Pour toi » quand tu veux.", icon: "sparkle" }),
 });
 
 // Les playlists faites par Spotify (Daily Mix, Découvertes de la semaine…) ne sont pas lisibles par
@@ -2215,6 +2234,7 @@ const searchPage = new SearchPage($("search"), {
     if (!requirePlayer()) return;
     try {
       await sp.addToQueue(t.uri, S.engine.deviceId);
+      S.userQueued.add(t.uri); // mis dans la file par toi : le Radar ne le prend pas pour un intrus
       toast("Ajouté à la file", 2500, { detail: t.name, icon: "check" });
       scheduleQueueRefresh(500);
     } catch (e) {
@@ -2325,7 +2345,26 @@ function previous() {
 $("play").addEventListener("click", togglePlay);
 $("resume-here").addEventListener("click", resumeHere);
 $("prev").addEventListener("click", previous);
-$("next").addEventListener("click", () => S.engine?.next());
+/**
+ * « Suivant ». Si le prochain titre prévu (Radar, suggestion, titre déplacé) n'est pas encore chez Spotify,
+ * on l'y envoie d'abord : sinon Spotify, la file vide, enchaînerait tout seul avec autre chose.
+ */
+function goNext() {
+  if (!S.engine) return;
+  if (S.isDJ) return void S.engine.next();
+  // k = « suivant » déjà appuyés depuis le dernier changement de titre constaté : en appuyant vite, Opale
+  // n'a pas encore vu le titre changer, mais elle sait lequel va jouer (le k-ième de la file affichée).
+  const k = S.nextPresses ?? 0;
+  S.nextPresses = k + 1;
+  const e = S.queueEntries?.[k];
+  const ins = e?.insert;
+  if (ins && !ins.sent && overlay.inserts.includes(ins)) overlay.playNow(ins, () => S.engine.next());
+  else overlay.serial(() => S.engine.next()); // dans l'ordre, après les envois en cours
+  // Et on envoie tout de suite à Spotify les titres prévus après lui, sans attendre qu'il confirme.
+  if (e?.track?.uri) overlay.fire(e.track.uri);
+  scheduleQueueRefresh(1200);
+}
+$("next").addEventListener("click", goNext);
 
 // Aléatoire : désactivé → aléatoire → aléatoire intelligent → désactivé.
 function showShuffle(shuffleOn) {
@@ -2620,7 +2659,7 @@ const ascii = new AsciiTheme({
   isSuggestion: (uri) => !!uri && (smart.isSuggestion(uri) || radar.has(uri)),
   togglePlay,
   previous,
-  next: () => S.engine?.next(),
+  next: () => goNext(),
   resumeHere,
   seek: (ms) => {
     if (!S.state || !S.engine) return;
@@ -2662,6 +2701,7 @@ const ascii = new AsciiTheme({
     if (!requirePlayer()) return;
     try {
       await sp.addToQueue(t.uri, S.engine.deviceId);
+      S.userQueued.add(t.uri); // mis dans la file par toi : le Radar ne le prend pas pour un intrus
       toast("Ajouté à la file", 2500, { detail: t.name, icon: "check" });
       scheduleQueueRefresh(500);
     } catch (e) {

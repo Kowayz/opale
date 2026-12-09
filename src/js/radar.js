@@ -110,10 +110,53 @@ export class RadarStation {
     this.objects = new Map(); // uri → titre complet (pour l'affichage dans « À suivre »)
     this.count = 0;
     this.busy = false;
+    this.heard = new Set(); // titres du Radar déjà joués pendant la séance
+    this.aliasOf = new Map(); // identifiant joué par Spotify → identifiant envoyé par Opale
   }
 
   has(uri) {
     return this.active && !!uri && this.tracks.has(uri);
+  }
+
+  /**
+   * Le titre qui joue est-il un titre du Radar ? Spotify joue parfois une autre version que celle
+   * demandée (même titre, autre identifiant) : on la reconnaît à son lien d'origine, sinon à son titre
+   * et son artiste parmi les titres attendus, et on la retient comme un titre du Radar à part entière.
+   */
+  identify(track) {
+    if (!track?.uri) return null;
+    if (this.tracks.has(track.uri)) return track.uri;
+    const linked = track.linked_from?.uri;
+    let from = linked && this.tracks.has(linked) ? linked : null;
+    if (!from) {
+      const artist = norm(track.artists?.[0]?.name);
+      const title = norm(cleanTitle(track.name ?? ""));
+      // parmi les titres du Radar pas encore joués pendant cette séance (les plus récents d'abord)
+      for (const uri of [...this.tracks.keys()].reverse()) {
+        if (this.heard.has(uri)) continue;
+        const o = this.objects.get(uri);
+        const same = o ? norm(cleanTitle(o.name ?? "")) === title && norm(o.artists?.[0]?.name) === artist : this.tracks.get(uri)?.key === artist;
+        if (artist && same) {
+          from = uri;
+          break;
+        }
+      }
+    }
+    if (!from) return null;
+    this.aliasOf.set(track.uri, from);
+    this.heard.add(from);
+    this.tracks.set(track.uri, this.tracks.get(from));
+    if (this.objects.has(from)) this.objects.set(track.uri, this.objects.get(from));
+    if (this.reasons.has(from)) this.reasons.set(track.uri, this.reasons.get(from));
+    this.ahead.delete(from);
+    return track.uri;
+  }
+
+  /** Sous quel identifiant Opale avait envoyé ce titre, si Spotify en joue une autre version (sinon null). */
+  origin(track) {
+    if (!this.active || !track?.uri) return null;
+    this.identify(track);
+    return this.aliasOf.get(track.uri) ?? null;
   }
 
   isFamiliar(uri) {
@@ -901,17 +944,25 @@ export class RadarStation {
       }
     }
     if (track?.uri) {
-      const uri = this.tracks.has(track.uri) ? track.uri : track.linked_from?.uri;
-      if (uri && this.tracks.has(uri)) {
+      const uri = this.identify(track);
+      if (uri) {
         this.foreign = 0;
+        this.heard.add(uri);
         this.ahead.delete(uri);
         this.played.add(track.uri);
         const list = [...this.played].slice(-KEEP);
         this.played = new Set(list);
         localStorage.setItem(PLAYED_KEY, JSON.stringify(list));
       } else if (contextUri || ++this.foreign >= 2) {
-        // Tu as lancé une playlist, un album, le DJ… ou deux titres d'ailleurs à la suite : le Radar s'arrête.
-        return this.stop();
+        // Tu as lancé une playlist, un album, le DJ… ou deux titres d'ailleurs à la suite : le Radar s'arrête
+        // (et le dit, pour que tu ne te demandes pas pourquoi ses boutons ont disparu).
+        this.stop();
+        this.h.onAutoStop?.();
+        return;
+      } else {
+        // Un titre d'ailleurs, sans playlist ni album derrière : c'est Spotify qui a enchaîné tout seul
+        // (sa file s'est retrouvée vide un instant). Le Radar reprend la main tout de suite.
+        this.h.onIntruder?.(track);
       }
     }
     this.h.onChange?.();

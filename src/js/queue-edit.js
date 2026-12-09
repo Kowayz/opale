@@ -30,6 +30,7 @@ export class QueueOverlay {
     this.inserts = []; // { id, after: uri, track, kind: "move" | "smart" }
     this.hidden = new Map(); // uri → nombre de passages à sauter
     this.expected = new Map(); // uri → envoyé à Spotify, va être joué depuis la file
+    this.sentAfter = new Map(); // uri → titre du Radar envoyé juste après lui (pour garder deux titres d'avance)
     this.context = undefined;
     this.skipNext = false;
     this.working = Promise.resolve();
@@ -140,7 +141,19 @@ export class QueueOverlay {
   fire(uri) {
     if (this.paused) return;
     const due = this.inserts.filter((i) => i.after === uri);
+    // Radar : DEUX titres d'avance chez Spotify. Avec un seul, un « suivant » rapide vidait sa file, et
+    // Spotify enchaînait tout seul avec n'importe quoi.
+    const first = due.find((i) => i.kind === "radar")?.track.uri ?? this.sentAfter.get(uri);
+    if (first) due.push(...this.inserts.filter((i) => i.after === first && i.kind === "radar"));
     if (due.length) this.serial(() => this.send(due));
+  }
+
+  /** Spotify joue ce titre sous un autre identifiant que celui envoyé : la file suit le nouveau. */
+  rename(from, to) {
+    if (!from || !to || from === to) return;
+    for (const i of this.inserts) if (i.after === from) i.after = to;
+    if (take(this.expected, from)) bump(this.expected, to, 1);
+    if (this.sentAfter.has(from)) this.sentAfter.set(to, this.sentAfter.get(from));
   }
 
   async send(list) {
@@ -150,6 +163,10 @@ export class QueueOverlay {
       await sp.addToQueue(ins.track.uri, this.h.getDeviceId());
       this.inserts = this.inserts.filter((i) => i !== ins);
       bump(this.expected, ins.track.uri, 1);
+      if (ins.kind === "radar") {
+        this.sentAfter.set(ins.after, ins.track.uri);
+        if (this.sentAfter.size > 60) this.sentAfter.delete(this.sentAfter.keys().next().value);
+      }
       ins.sent = true;
       this.h.onSent?.(ins);
       sent = true;
