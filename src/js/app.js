@@ -2086,10 +2086,30 @@ const radar = new RadarStation({
   onAutoStop: () => toast("Le Radar s'est arrêté", 6000, { detail: "Autre chose s'est mis à jouer. Relance-le depuis « Pour toi » quand tu veux.", icon: "sparkle" }),
 });
 
+// Playlists dont tu as fait un cap du Radar. Tant que tu n'as rien choisi : celle nommée « ~ », si elle existe.
+const CAP_LISTS_KEY = "radarCapLists";
+function capListIds() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(CAP_LISTS_KEY) || "null");
+    if (Array.isArray(ids)) return ids;
+  } catch {}
+  return (S.playlists ?? []).filter((p) => (p?.name ?? "").trim() === "~").map((p) => p.id);
+}
+function capLists() {
+  return capListIds()
+    .map((id) => {
+      const p = (S.playlists ?? []).find((x) => x?.id === id);
+      if (!p) return null;
+      return { id, name: p.name ?? "", img: sp.pickImage(p.images, 300), ...plIndex.content(id) };
+    })
+    .filter((p) => p?.artists.length);
+}
+
 // Les caps du Radar : directions toutes prêtes (rap fr, latino, r&b…), calées sur tes artistes.
 const caps = new RadarCaps({
   radioFor: (name) => radar.radioFor(name),
   picFor: (name) => radar.picFor(name),
+  lists: () => capLists(),
   artists: () => radar.h.styleCandidates?.() ?? [],
   onChange: () => {
     try { ascii?.onRadar?.(); } catch {}
@@ -2141,6 +2161,18 @@ const forYou = new ForYou({
     return caps.ensure().then(() => caps.loadPics());
   },
   radarCap: () => (radar.active ? radar.direction : null),
+  // Faire (ou défaire) un cap d'une playlist.
+  radarCapLists: () => {
+    const chosen = new Set(capListIds());
+    return (S.playlists ?? []).filter(Boolean).map((p) => ({ id: p.id, name: p.name ?? "", img: sp.pickImage(p.images, 64), total: p.items?.total ?? p.tracks?.total ?? null, on: chosen.has(p.id), ready: plIndex.content(p.id).artists.length > 0 }));
+  },
+  toggleRadarCapList: (id) => {
+    const ids = capListIds();
+    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    localStorage.setItem(CAP_LISTS_KEY, JSON.stringify(next));
+    try { ascii?.onRadar?.(); } catch {}
+    return next.includes(id);
+  },
   radarAnchor: () => (radar.active ? radar.anchor ?? "" : ""),
   onStartRadarCap: async (id) => {
     if (!requirePlayer()) return;
@@ -2148,8 +2180,9 @@ const forYou = new ForYou({
     if (!plan) return;
     S.engine.activate();
     try {
-      toast(`Cap sur : ${plan.label}`, 4000, { detail: plan.mine ? `En partant de tes artistes du coin : ${plan.anchors.slice(0, 3).join(", ")}…` : `Un cap à explorer, autour de ${plan.anchors.slice(0, 3).join(", ")}…`, icon: "sparkle" });
-      await radar.start([], { seedArtists: plan.seedArtists, anchors: plan.anchors, vibe: plan.vibe, direction: { id: plan.id, label: plan.label } });
+      const names = `${plan.anchors.slice(0, 3).join(", ")}…`;
+      toast(`Cap sur : ${plan.label}`, 4000, { detail: plan.list ? `Dans l'esprit de ta playlist : ${names}` : plan.mine ? `En partant de tes artistes du coin : ${names}` : `Un cap à explorer, autour de ${names}`, icon: "sparkle" });
+      await radar.start([], { seedArtists: plan.seedArtists, anchors: plan.anchors, vibe: plan.vibe, direction: { id: plan.id, label: plan.label }, wide: plan.wide, favor: plan.favor });
       if (albumPage.isOpen) albumPage.close();
       if (searchPage.isOpen) closeSearch();
       S.engine.pollSoon();

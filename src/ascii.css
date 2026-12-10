@@ -502,6 +502,15 @@ h4{font-size:11px;font-weight:400;letter-spacing:.2em;color:var(--acc);margin:22
 .capc:focus-visible{outline:0}
 .capc.on .cring{border-style:solid;border-color:var(--acc);box-shadow:0 0 16px rgba(var(--acc-rgb),.7),inset 0 0 10px rgba(var(--acc-rgb),.4);animation-duration:8s}
 .capc.on .ct{color:var(--acc);text-shadow:0 0 10px rgba(var(--acc-rgb),.7)}
+.capc.list .cring{border-style:dotted;border-width:2px}
+.capc.add .cpl{display:grid;place-items:center}
+.capc.add .cring{border-color:var(--faint)}
+.capc.add .cring::after{display:none}
+.cplus{font-size:30px;font-weight:300;color:var(--dim);transition:color .15s,text-shadow .15s}
+.capc.add .ct,.capc.add .cs{color:var(--dim)}
+.capc.add:hover .cplus{color:var(--acc);text-shadow:0 0 14px rgba(var(--acc-rgb),.9)}
+.capc.add:hover .cring{border-color:var(--acc)}
+.pkr.on .ks{color:var(--acc)}
 .capc.busy .cring{animation-duration:.9s;border-color:#fff}
 .capc.busy .cgo{opacity:1;font-size:0}
 .capc.busy .cgo::after{content:"..";font-size:17px;animation:blk .5s steps(1) infinite}

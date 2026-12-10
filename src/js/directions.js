@@ -10,28 +10,27 @@ const PICS = "radarCapPics";
 const TTL = 14 * 86400000;
 const norm = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 
-// L'ordre est celui du cadran : 7 caps sur le côté droit (de haut en bas), 7 sur le côté gauche (de bas
-// en haut), les styles voisins côte à côte.
+// Les grands styles, volontairement peu nombreux. Les repères mêlent les époques : c'est toi (tes artistes
+// du coin) qui donnes sa couleur à chaque cap. Pour un style à toi, impossible à nommer : un cap fait
+// d'une de tes playlists (voir lists()).
 export const CAPS = [
-  { id: "rapfr", label: "rap fr", vibe: "rap français d'aujourd'hui", refs: ["Ninho", "Jul", "Damso", "SCH", "PNL", "Nekfeu", "Tiakola"], near: ["rapfr00", "drill", "rapus", "afro", "popfr"] },
-  { id: "rapfr00", label: "rap fr · classiques", vibe: "classiques du rap français (années 90-2000)", refs: ["Booba", "Rohff", "IAM", "Suprême NTM", "Sniper", "Diam's", "La Fouine"], near: ["rapfr", "oldschool", "rapus"] },
-  { id: "drill", label: "drill · trap", vibe: "drill et trap", refs: ["Central Cee", "Pop Smoke", "Gazo", "Freeze Corleone", "Headie One", "Ziak"], near: ["rapfr", "rapus"] },
-  { id: "rapus", label: "rap us", vibe: "rap américain d'aujourd'hui", refs: ["Drake", "Kendrick Lamar", "Travis Scott", "Future", "J. Cole", "21 Savage", "Lil Baby"], near: ["oldschool", "drill", "rnb", "rapfr"] },
-  { id: "oldschool", label: "old school us", vibe: "rap américain old school (années 90-2000)", refs: ["2Pac", "The Notorious B.I.G.", "Dr. Dre", "Snoop Dogg", "Nas", "50 Cent", "Eminem"], near: ["rapus", "soul", "rapfr00"] },
-  { id: "rnb", label: "r&b", vibe: "R&B", refs: ["SZA", "The Weeknd", "Frank Ocean", "Brent Faiyaz", "Summer Walker", "Bryson Tiller", "Daniel Caesar"], near: ["soul", "rapus", "afro", "pop"] },
-  { id: "soul", label: "soul · funk", vibe: "soul et funk", refs: ["Stevie Wonder", "Michael Jackson", "Marvin Gaye", "Earth, Wind & Fire", "Prince", "Aretha Franklin"], near: ["rnb", "oldschool", "pop"] },
-  { id: "rock", label: "rock", vibe: "rock", refs: ["Arctic Monkeys", "Tame Impala", "The Strokes", "Queen", "Nirvana", "Red Hot Chili Peppers", "Radiohead"], near: ["pop", "electro"] },
-  { id: "electro", label: "électro", vibe: "électro et house", refs: ["Daft Punk", "Fred again..", "Disclosure", "KAYTRANADA", "Justice", "Calvin Harris", "David Guetta"], near: ["pop", "rock"] },
-  { id: "pop", label: "pop", vibe: "pop internationale", refs: ["Dua Lipa", "Billie Eilish", "Harry Styles", "Ariana Grande", "Taylor Swift", "Sabrina Carpenter", "Olivia Rodrigo"], near: ["popfr", "rnb", "electro"] },
-  { id: "popfr", label: "pop fr", vibe: "pop et chanson française d'aujourd'hui", refs: ["Stromae", "Angèle", "Aya Nakamura", "Clara Luciani", "Julien Doré", "Vianney", "Indila"], near: ["pop", "rapfr"] },
-  { id: "dancehall", label: "reggae · dancehall", vibe: "reggae et dancehall", refs: ["Bob Marley & The Wailers", "Sean Paul", "Damian Marley", "Shaggy", "Popcaan", "Vybz Kartel"], near: ["afro", "latino"] },
-  { id: "latino", label: "latino", vibe: "latino et reggaeton", refs: ["Bad Bunny", "KAROL G", "Rauw Alejandro", "Feid", "J Balvin", "Ozuna", "Tainy"], near: ["afro", "dancehall", "pop"] },
-  { id: "afro", label: "afro", vibe: "afrobeats et afro-pop", refs: ["Burna Boy", "Wizkid", "Rema", "Tems", "Asake", "Ayra Starr", "Davido"], near: ["latino", "dancehall", "rnb", "rapfr"] },
+  { id: "rapfr", label: "rap fr", vibe: "rap français", refs: ["Ninho", "Booba", "Jul", "Damso", "PNL", "Gazo", "IAM"], near: ["rapus", "afro", "rnb", "pop"] },
+  { id: "rapus", label: "rap us", vibe: "rap américain", refs: ["Drake", "Kendrick Lamar", "50 Cent", "Travis Scott", "2Pac", "Future", "Pop Smoke"], near: ["rnb", "rapfr", "latino"] },
+  { id: "rnb", label: "r&b", vibe: "R&B et soul", refs: ["The Weeknd", "SZA", "Usher", "Frank Ocean", "Brent Faiyaz", "Beyoncé", "Bryson Tiller"], near: ["rapus", "afro", "pop"] },
+  { id: "latino", label: "latino", vibe: "latino et reggaeton", refs: ["Bad Bunny", "KAROL G", "Daddy Yankee", "Rauw Alejandro", "J Balvin", "Feid", "Ozuna"], near: ["afro", "pop", "rapus"] },
+  { id: "afro", label: "afro", vibe: "afrobeats et afro-pop", refs: ["Burna Boy", "Wizkid", "Rema", "Tems", "Asake", "Ayra Starr", "Davido"], near: ["latino", "rnb", "rapfr"] },
+  { id: "pop", label: "pop", vibe: "pop", refs: ["Dua Lipa", "Billie Eilish", "Stromae", "Angèle", "Harry Styles", "Ariana Grande", "Taylor Swift"], near: ["rnb", "electro", "rock"] },
+  { id: "electro", label: "électro", vibe: "électro et house", refs: ["Daft Punk", "Fred again..", "David Guetta", "KAYTRANADA", "Calvin Harris", "Justice", "Disclosure"], near: ["pop", "rock"] },
+  { id: "rock", label: "rock", vibe: "rock", refs: ["Arctic Monkeys", "Queen", "Tame Impala", "Nirvana", "The Strokes", "Red Hot Chili Peppers", "Radiohead"], near: ["pop", "electro"] },
 ];
-const RADIOS = 3; // radios de repères lues par cap (assez pour reconnaître tes artistes, sans noyer Deezer)
+const RADIOS = 4; // radios de repères lues par cap (assez pour reconnaître tes artistes, sans noyer Deezer)
+const LIST = "pl:"; // préfixe des caps faits d'une playlist
 
 export class RadarCaps {
-  /** h = { radioFor(name) → [{ artist }], artists() → [{ name, w }] tes artistes et leur poids, onChange() } */
+  /**
+   * h = { radioFor(name) → [{ artist }], artists() → [{ name, w }] tes artistes et leur poids, picFor(name) → photo,
+   *       lists() → [{ id, name, img, artists: [{ name, n }], uris }] les playlists dont tu as fait un cap, onChange() }
+   */
   constructor(h) {
     this.h = h;
     this.members = null; // cap → { artiste normalisé : dans combien de radios de repères il apparaît }
@@ -43,7 +42,7 @@ export class RadarCaps {
     } catch {}
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || "null");
-      if (d?.v === 1 && Date.now() - d.at < TTL && CAPS.every((c) => d.m?.[c.id])) this.members = d.m;
+      if (d?.v === 2 && Date.now() - d.at < TTL && CAPS.every((c) => d.m?.[c.id])) this.members = d.m;
     } catch {}
   }
 
@@ -72,7 +71,7 @@ export class RadarCaps {
       if (ok < CAPS.length * RADIOS * 0.6) return;
       this.members = m;
       try {
-        localStorage.setItem(KEY, JSON.stringify({ v: 1, at: Date.now(), m }));
+        localStorage.setItem(KEY, JSON.stringify({ v: 2, at: Date.now(), m }));
       } catch {}
       this.h.onChange?.();
     })()
@@ -132,6 +131,22 @@ export class RadarCaps {
     const mine = this.mine();
     const weight = (id) => mine.get(id).reduce((s, a) => s + a.w, 0);
     const max = Math.max(1e-9, ...CAPS.map((c) => weight(c.id)));
+    // Les caps faits d'une playlist passent devant : ce sont les plus « toi ».
+    const lists = (this.h.lists?.() ?? []).map((p) => ({
+      id: LIST + p.id,
+      label: p.name,
+      list: true,
+      lead: p.artists[0]?.name ?? "",
+      pic: p.img ?? "",
+      mine: p.artists.slice(0, 5).map((a) => a.name),
+      count: p.artists.length,
+      refs: p.artists.slice(0, 4).map((a) => a.name),
+      share: 2,
+    }));
+    return [...lists, ...this.styles(mine, weight, max)];
+  }
+
+  styles(mine, weight, max) {
     return CAPS.map((c) => ({
       id: c.id,
       label: c.label,
@@ -146,6 +161,14 @@ export class RadarCaps {
 
   /** De quoi lancer le Radar vers ce cap : tes artistes du coin d'abord, les repères ensuite. */
   plan(id) {
+    if (id.startsWith(LIST)) {
+      const p = (this.h.lists?.() ?? []).find((x) => LIST + x.id === id);
+      if (!p?.artists.length) return null;
+      // Tous ses artistes marquants comptent (pas seulement ceux qui se ressemblent) : c'est le mélange qui fait la playlist.
+      const top = p.artists.slice(0, 9);
+      const seedArtists = top.map((a, i) => ({ name: a.name, w: Math.max(1.1, 2.6 - i * 0.18) }));
+      return { id, label: p.name, vibe: `dans l'esprit de ta playlist « ${p.name} »`, seedArtists, anchors: top.slice(0, 6).map((a) => a.name), mine: top.length, list: true, wide: true, favor: p.uris ?? [] };
+    }
     const cap = CAPS.find((c) => c.id === id);
     if (!cap) return null;
     const mine = this.mine().get(id);

@@ -38,6 +38,19 @@ class PlaylistIndex {
     return Object.entries(this.d.tracks).map(([u, t]) => ({ u, artists: t.a ?? [] }));
   }
 
+  /** Ce que contient une playlist : ses titres, et ses artistes du plus présent au moins présent ([{ name, n }]). */
+  content(id) {
+    const count = new Map();
+    const uris = [];
+    for (const [u, t] of Object.entries(this.d.tracks)) {
+      if (!t.p?.includes(id)) continue;
+      uris.push(u);
+      const a = t.a?.[0];
+      if (a) count.set(a, (count.get(a) ?? 0) + 1);
+    }
+    return { uris, artists: [...count].map(([name, n]) => ({ name, n })).sort((x, y) => y.n - x.n) };
+  }
+
   /** Met à jour l'index pour les playlists qui ont changé (en arrière-plan, sans se presser). */
   async refresh(playlists) {
     if (this.running || !playlists?.length) return;

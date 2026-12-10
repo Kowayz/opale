@@ -233,7 +233,7 @@ export class RadarStation {
    * Couloir d'ambiance : l'ancre (premier de la liste) et seulement les artistes dont la radio recoupe
    * la sienne. Ex. : Jeune Morty et La Fève vont ensemble ; Radiohead, non : il reste hors du couloir.
    */
-  async buildLane(cands) {
+  async buildLane(cands, { keepAll = false } = {}) {
     if (!cands?.length) return;
     const radios = await Promise.all(cands.map((c) => this.radioFor(c.name).catch(() => [])));
     const artistsOf = (list) => new Set(list.map((t) => norm(t.artist)));
@@ -252,9 +252,10 @@ export class RadarStation {
       let shared = 0;
       for (const a of set) if (anchorSet.has(a)) shared++;
       const coherence = set.size ? shared / set.size : 0;
-      if (!anchorSet.has(k) && coherence < 0.15) return; // autre ambiance : on la laisse de côté
-      this.addSeed(c.name, (c.w ?? 1) * (0.5 + coherence));
-      bump(k, 1);
+      // autre ambiance : on la laisse de côté (sauf cap fait d'une playlist : là, c'est le mélange qui compte)
+      if (!keepAll && !anchorSet.has(k) && coherence < 0.15) return;
+      this.addSeed(c.name, (c.w ?? 1) * (keepAll ? 1 : 0.5 + coherence));
+      bump(k, keepAll ? 2 : 1);
       for (const a of set) bump(a, 0.5);
     });
     this.lane = lane;
@@ -512,7 +513,12 @@ export class RadarStation {
     this.cands = cands; // tes artistes du moment : réserve d'ambiances pour « Changer d'ambiance »
     this.tried = new Set();
     this.trackSeeds.clear();
-    await this.buildLane(cands).catch(() => cands.forEach((s) => this.addSeed(s.name, s.w)));
+    // Cap fait d'une playlist : ses titres à toi reviennent plus volontiers que le reste de ta bibliothèque.
+    if (opts.favor?.length && this.familiar) {
+      const favor = new Set(opts.favor);
+      this.familiar = this.familiar.map((t) => (favor.has(t.u) ? { ...t, w: (t.w ?? 1) * 3 + 1 } : t));
+    }
+    await this.buildLane(cands, { keepAll: !!opts.wide }).catch(() => cands.forEach((s) => this.addSeed(s.name, s.w)));
     if (!alive()) return;
     // Graines-titres : les titres que tu as écoutés jusqu'au bout récemment, s'ils sont dans l'ambiance.
     for (const t of opts.seedTracks ?? this.h.seedTracks?.() ?? []) {

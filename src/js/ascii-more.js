@@ -1136,37 +1136,18 @@ export function installMore(Theme, u) {
       }
     };
 
-    // Les caps : une carte par idée de mix. Survol = le vortex s'accorde dessus, clic = le Radar s'y rend.
-    const caps = fy.h.radarCaps?.() ?? [];
+    // Les caps : une carte par idée de mix (voir radarCard), et au bout « + » pour en faire un d'une playlist.
     this.radarCapEls = new Map();
-    if (caps.length) {
-      const cards = caps.map((c, i) => {
-        const card = el("button", "capc", `<span class="cpl"><span class="cring"></span><span class="cgo">|&gt;</span></span><span class="ct">${esc(c.label)}</span><span class="cs"></span>`);
-        card.dataset.id = c.id;
-        card.dataset.i = i;
-        const over = (on) => {
-          this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
-          this.paintRadar();
-        };
-        card.onmouseenter = card.onfocus = () => over(true);
-        card.onmouseleave = card.onblur = () => over(false);
-        card.onclick = () => {
-          if (fy.h.radar?.active && fy.h.radarCap?.()?.id === c.id) return this.show("play");
-          busy(card, async () => {
-            this.radarPick = c.id;
-            try {
-              await fy.h.onStartRadarCap(c.id);
-            } finally {
-              this.radarPick = null;
-            }
-            if (fy.h.radar?.active) this.show("play");
-          });
-        };
-        this.radarCapEls.set(c.id, card);
-        return card;
-      });
-      const shelf = this.shelf("où on va aujourd'hui ?", "choisis un cap : le radar part direct dans ce style, en partant de tes artistes du coin", cards);
+    this.radarBusy = busy;
+    if ((fy.h.radarCaps?.() ?? []).length) {
+      const shelf = this.shelf("où on va aujourd'hui ?", "choisis un cap : le radar part direct dans ce style, en partant de tes artistes du coin", []);
       shelf.classList.add("capsh");
+      if (fy.h.radarCapLists) {
+        const add = el("button", "capc add", `<span class="cpl"><span class="cring"></span><span class="cplus">+</span></span><span class="ct">une playlist</span><span class="cs">en faire un cap</span>`);
+        add.title = "Choisir une de tes playlists : le Radar en fera un cap, dans son esprit";
+        add.onclick = () => this.openCapLists(add);
+        shelf.querySelector(".srow").append(add);
+      }
       b.append(shelf);
       fy.h.loadRadarCaps?.();
     }
@@ -1213,6 +1194,93 @@ export function installMore(Theme, u) {
     return b;
   };
 
+  /** La carte d'un cap. Survol = le vortex s'accorde dessus, clic = le Radar s'y rend. */
+  P.radarCard = function (c) {
+    const fy = this.radarFy;
+    const card = el("button", "capc", `<span class="cpl"><span class="cring"></span><span class="cgo">|&gt;</span></span><span class="ct"></span><span class="cs"></span>`);
+    card.dataset.id = c.id;
+    card.dataset.i = hashStr(c.id) % 14;
+    const over = (on) => {
+      this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
+      this.paintRadar();
+    };
+    card.onmouseenter = card.onfocus = () => over(true);
+    card.onmouseleave = card.onblur = () => over(false);
+    card.onclick = () => {
+      if (fy.h.radar?.active && fy.h.radarCap?.()?.id === c.id) return this.show("play");
+      this.radarBusy(card, async () => {
+        this.radarPick = c.id;
+        try {
+          await fy.h.onStartRadarCap(c.id);
+        } finally {
+          this.radarPick = null;
+        }
+        if (fy.h.radar?.active) this.show("play");
+      });
+    };
+    return card;
+  };
+
+  /** Choisir les playlists dont on fait un cap (petit panneau ancré sur la carte « + »). */
+  P.openCapLists = function (anchor) {
+    const fy = this.radarFy;
+    const same = this.pickEl && this.pickUri === "caps";
+    this.closePicker?.();
+    if (same || !fy?.h.radarCapLists) return;
+    const box = el("div", "pick");
+    box.innerHTML = `<div class="pkh"><span class="sh">// UN CAP DEPUIS UNE PLAYLIST</span><button class="lt" title="Fermer (Échap)">x</button></div><div class="pkt"><span style="margin:0">le radar part de ses artistes et cherche ce qui leur ressemble</span></div>`;
+    box.querySelector(".pkh button").onclick = () => this.closePicker();
+    const listEl = el("div", "pkl");
+    let filter = null;
+    const draw = () => {
+      const lists = fy.h.radarCapLists();
+      const q = (filter?.value ?? "").trim().toLowerCase();
+      const shown = lists.filter((p) => !q || p.name.toLowerCase().includes(q));
+      listEl.replaceChildren(
+        ...shown.map((p) => {
+          const r = el("button", `pkr${p.on ? " on" : ""}`);
+          r.append(this.thumb(p.img, 6, 4));
+          r.insertAdjacentHTML("beforeend", `<span class="kn">${esc(p.name)}</span><span class="kc">${p.total ?? ""}</span><span class="ks">${p.on ? "[ok]" : p.ready ? "[+]" : "[..]"}</span>`);
+          r.title = p.on ? `Retirer « ${p.name} » des caps` : p.ready ? `Faire un cap de « ${p.name} »` : "Opale n'a pas encore fini de lire cette playlist : réessaie dans un instant";
+          r.onclick = () => {
+            if (!p.on && !p.ready) return;
+            fy.h.toggleRadarCapList(p.id);
+            draw();
+          };
+          return r;
+        }),
+      );
+      if (!shown.length) listEl.append(el("div", "none", lists.length ? "[0] aucune playlist ne correspond." : "[0] pas de playlist trouvée."));
+    };
+    if ((fy.h.radarCapLists() ?? []).length > 6) {
+      const lab = el("label", "filter", `<span>&gt;</span><input placeholder="filtrer tes playlists" spellcheck="false" autocomplete="off">`);
+      filter = lab.querySelector("input");
+      filter.oninput = draw;
+      filter.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") this.closePicker();
+      };
+      box.append(lab);
+    }
+    box.append(listEl, el("div", "pkf", "clique pour ajouter ou retirer · échap ferme"));
+    draw();
+    this.root.append(box);
+    this.pickEl = box;
+    this.pickUri = "caps";
+    const a = anchor.getBoundingClientRect();
+    const w = box.offsetWidth;
+    const h = box.offsetHeight;
+    box.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, a.left + a.width / 2 - w / 2))}px`;
+    box.style.top = `${a.top - h - 8 >= 50 ? a.top - h - 8 : Math.max(50, Math.min(innerHeight - h - 10, a.bottom + 8))}px`;
+    box.classList.add("on");
+    filter?.focus();
+    this.pickOutside = (e) => {
+      const path = e.composedPath();
+      if (!path.includes(box) && !path.includes(anchor)) this.closePicker();
+    };
+    addEventListener("pointerdown", this.pickOutside, true);
+  };
+
   /** Met le bloc Radar à jour : le cap affiché (survolé, ou celui en cours), les cartes des caps, les boutons. */
   P.paintRadar = function () {
     const b = this.radarEl;
@@ -1231,26 +1299,38 @@ export function installMore(Theme, u) {
     // Les cartes : tes caps d'abord (du plus au moins écouté), puis ceux à explorer.
     const hue0 = hueOf(this.eng.accent());
     const list = (a, n) => esc(a.slice(0, n).join(", "));
-    for (const c of caps) {
-      const card = this.radarCapEls?.get(c.id);
-      if (!card) continue;
-      card.classList.toggle("on", cur?.id === c.id);
-      card.classList.toggle("mine", !!c.count);
-      card.classList.toggle("new", capsReady && !c.count);
-      card.style.setProperty("--ch", `${(hue0 + capHue(+card.dataset.i) + 360) % 360}`);
-      card.querySelector(".cs").innerHTML = !capsReady ? list(c.refs, 2) : c.count ? list(c.mine, 3) : `à explorer · ${list(c.refs, 2)}`;
-      card.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
-      if ((card.dataset.pic ?? "-") !== (c.pic ?? "")) {
-        card.dataset.pic = c.pic ?? "";
-        card.querySelector(".th")?.remove();
-        card.querySelector(".cpl").prepend(this.thumb(c.pic || null, 18, 13, "round"));
+    const row = b.querySelector(".capsh .srow");
+    if (row) {
+      for (const [id, card] of this.radarCapEls) {
+        if (caps.some((c) => c.id === id)) continue;
+        card.remove(); // playlist retirée des caps
+        this.radarCapEls.delete(id);
+        if (this.radarHover === id) this.radarHover = null;
       }
-    }
-    const order = [...caps].sort((x, y) => y.share - x.share).map((c) => c.id);
-    if (order.join() !== this.radarOrder && !this.radarHover) {
-      this.radarOrder = order.join();
-      const row = b.querySelector(".capsh .srow");
-      order.forEach((id) => row?.append(this.radarCapEls.get(id)));
+      for (const c of caps) {
+        let card = this.radarCapEls.get(c.id);
+        if (!card) this.radarCapEls.set(c.id, (card = this.radarCard(c)));
+        card.classList.toggle("on", cur?.id === c.id);
+        card.classList.toggle("mine", !!c.count);
+        card.classList.toggle("list", !!c.list);
+        card.classList.toggle("new", capsReady && !c.count);
+        card.style.setProperty("--ch", `${(hue0 + capHue(+card.dataset.i) + 360) % 360}`);
+        card.querySelector(".ct").textContent = c.label;
+        card.querySelector(".cs").innerHTML = c.list ? `ta playlist · ${list(c.mine, 2)}` : !capsReady ? list(c.refs, 2) : c.count ? list(c.mine, 3) : `à explorer · ${list(c.refs, 2)}`;
+        card.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
+        if ((card.dataset.pic ?? "-") !== (c.pic ?? "")) {
+          card.dataset.pic = c.pic ?? "";
+          card.querySelector(".th")?.remove();
+          card.querySelector(".cpl").prepend(this.thumb(c.pic || null, 18, 13, "round"));
+        }
+      }
+      const order = [...caps].sort((x, y) => y.share - x.share).map((c) => c.id);
+      if (order.join() !== this.radarOrder && !this.radarHover) {
+        this.radarOrder = order.join();
+        const add = row.querySelector(".capc.add");
+        order.forEach((id) => row.insertBefore(this.radarCapEls.get(id), add));
+      }
+      row.dispatchEvent(new Event("scroll")); // les flèches de la rangée se remettent à jour
     }
 
     const go = b.querySelector(".rgo");
@@ -1268,7 +1348,9 @@ export function installMore(Theme, u) {
     let state;
     if (focus && focus.id !== cur?.id) {
       name = focus.label;
-      text = !capsReady
+      text = focus.list
+        ? `ta playlist, avec <b>${list(focus.mine, 4)}</b>${focus.count > 4 ? "…" : ""} — le radar part de ses artistes, tous ensemble, et va chercher ce qui leur ressemble.`
+        : !capsReady
         ? `départ autour de ${list(focus.refs, 3)}. opale regarde encore lesquels de tes artistes sont de ce coin-là<span class="dots"></span>`
         : focus.count
           ? `chez toi : <b>${list(focus.mine, 4)}</b>${focus.count > 4 ? "…" : ""} — le radar part de tes artistes du coin, puis va chercher autour.`
