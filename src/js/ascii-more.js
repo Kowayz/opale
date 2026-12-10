@@ -1096,12 +1096,20 @@ export function installMore(Theme, u) {
 
   // -- Radar
 
+  // Le cadran : un écran radar en caractères, avec les « caps » (rap fr, latino, r&b…) posés autour.
+  // Chaque cap a son écho sur l'écran : près du centre = c'est chez toi, au bord = à explorer.
+  const DIAL = { W: 37, H: 17, cx: 18, cy: 8, R: 8.2, side: 26, step: 2.4 };
+  const capRow = (i) => DIAL.cy + (i - 3) * DIAL.step; // ligne (dans l'écran) du i-ème cap d'un côté
+  const capHalf = (i) => 2 * Math.sqrt(Math.max(0, DIAL.R ** 2 - (capRow(i) - DIAL.cy) ** 2)); // demi-largeur de l'écran à cette ligne
+
   P.radarBlock = function (fy) {
     const b = el("section", "radar");
-    b.innerHTML = `<pre class="rdr"></pre><div class="rtx"><div class="kind">// RADAR OPALE</div><div class="rt glow">tes sons, et ceux que tu vas aimer</div><div class="rs">une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi : ce que tu écoutes jusqu'au bout l'emmène plus loin, ce que tu passes l'en éloigne.</div><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div>`;
+    b.innerHTML = `<div class="dial"><pre class="rdr"></pre></div><div class="rtx"><div class="rta"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div></div><div class="rtb"><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></div>`;
     this.radarEl = b;
     this.radarFy = fy;
     this.radarSeeds = fy.data?.radar ?? null;
+    this.radarHover = null;
+    this.radarPick = null;
     const go = b.querySelector(".rgo");
     const alt = b.querySelector(".ralt");
     const busy = async (btn, fn) => {
@@ -1114,6 +1122,44 @@ export function installMore(Theme, u) {
         this.paintRadar();
       }
     };
+
+    // Les caps autour du cadran : 7 à droite (de haut en bas), 7 à gauche (de bas en haut), dans le sens des aiguilles.
+    const dial = b.querySelector(".dial");
+    const caps = fy.h.radarCaps?.() ?? [];
+    b.classList.toggle("nocaps", !caps.length);
+    this.radarCapEls = new Map();
+    caps.forEach((c, k) => {
+      const right = k < 7;
+      const i = right ? k : 13 - k;
+      const btn = el("button", `cap ${right ? "r" : "l"}`, `<span class="cl">${esc(c.label)}</span><span class="cm"></span>`);
+      btn.dataset.id = c.id;
+      btn.style.top = `calc(${capRow(i).toFixed(2)} * var(--lh))`;
+      const edge = (DIAL.side + (right ? DIAL.cx + capHalf(i) + 2 : DIAL.cx - capHalf(i) - 1)).toFixed(1);
+      if (right) btn.style.left = `${edge}ch`;
+      else btn.style.right = `calc(100% - ${edge}ch)`;
+      const over = (on) => {
+        this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
+        this.paintRadar();
+      };
+      btn.onmouseenter = btn.onfocus = () => over(true);
+      btn.onmouseleave = btn.onblur = () => over(false);
+      btn.onclick = () => {
+        if (fy.h.radar?.active && fy.h.radarCap?.()?.id === c.id) return this.show("play");
+        busy(btn, async () => {
+          this.radarPick = c.id;
+          try {
+            await fy.h.onStartRadarCap(c.id);
+          } finally {
+            this.radarPick = null;
+          }
+          if (fy.h.radar?.active) this.show("play");
+        });
+      };
+      dial.append(btn);
+      this.radarCapEls.set(c.id, btn);
+    });
+    if (caps.length) fy.h.loadRadarCaps?.();
+
     go.onclick = () => {
       const r = fy.h.radar;
       if (r?.active) {
@@ -1156,7 +1202,7 @@ export function installMore(Theme, u) {
     return b;
   };
 
-  /** Met le bloc Radar à jour (lancé ou non, nombre de découvertes). */
+  /** Met le bloc Radar à jour : le cap affiché (survolé, ou celui en cours), les jauges des caps, les boutons. */
   P.paintRadar = function () {
     const b = this.radarEl;
     const fy = this.radarFy;
@@ -1164,47 +1210,110 @@ export function installMore(Theme, u) {
     const r = fy.h.radar;
     const live = !!r?.active;
     const ready = !!this.radarSeeds?.length;
+    const caps = fy.h.radarCaps?.() ?? [];
+    const capsReady = !!fy.h.radarCapsReady?.();
+    const cur = live ? fy.h.radarCap?.() ?? null : null;
     b.classList.toggle("live", live);
+    this.radarCaps = caps;
+    this.radarCur = cur?.id ?? null;
+
+    // Jauge de chaque cap : sa place dans tes écoutes (vide = à explorer).
+    for (const c of caps) {
+      const btn = this.radarCapEls?.get(c.id);
+      if (!btn) continue;
+      const n = c.count ? Math.max(1, Math.round(c.share * 4)) : 0;
+      btn.querySelector(".cm").innerHTML = capsReady ? `<b>${"|".repeat(n)}</b>${"·".repeat(4 - n)}` : "····";
+      btn.classList.toggle("on", cur?.id === c.id);
+      btn.classList.toggle("mine", !!c.count);
+      btn.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
+    }
+
     const go = b.querySelector(".rgo");
     go.textContent = live ? "■ arrêter le radar" : "|> lancer le radar";
+    go.title = live ? "" : "Lance le Radar sur tes goûts du moment";
     go.disabled = !ready && !live;
     b.querySelector(".ralt").hidden = live || !fy.h.canStartFromCurrent?.();
     b.querySelector(".rask").hidden = !fy.h.aiReady?.();
-    const names = (this.radarSeeds ?? []).slice(0, 3).map((x) => x.name);
-    b.querySelector(".rst").innerHTML = live
-      ? `<span class="acc">[on]</span> en écoute · ${r.count} découverte${r.count > 1 ? "s" : ""} jusqu'ici`
-      : ready
-        ? `<span class="acc">[ok]</span> pour commencer : ${esc(names.join(", "))}…`
-        : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
+
+    // La console : le cap survolé d'abord, sinon celui en cours, sinon « tes goûts du moment ».
+    const focus = caps.find((c) => c.id === (this.radarHover ?? this.radarPick)) ?? null;
+    const shown = focus ?? (cur ? caps.find((c) => c.id === cur.id) ?? cur : null);
+    const count = live ? `${r.count} découverte${r.count > 1 ? "s" : ""} jusqu'ici` : "";
+    const list = (a, n) => esc(a.slice(0, n).join(", "));
+    let name = "tes goûts du moment";
+    let text;
+    let state;
+    if (focus && focus.id !== cur?.id) {
+      name = focus.label;
+      text = !capsReady
+        ? `départ autour de ${list(focus.refs, 3)}. opale regarde encore lesquels de tes artistes sont de ce coin-là<span class="dots"></span>`
+        : focus.count
+          ? `chez toi : <b>${list(focus.mine, 4)}</b>${focus.count > 4 ? "…" : ""} — le radar part de tes artistes du coin, puis va chercher autour.`
+          : `à explorer : tu n'écoutes encore personne par là. départ autour de <b>${list(focus.refs, 3)}</b>.`;
+      state = this.radarPick === focus.id ? `<span class="acc">[..]</span> le radar met le cap dessus<span class="dots"></span>` : `<span class="acc">[clic]</span> ${live ? "changer de cap" : "lancer le radar sur ce cap"}`;
+    } else if (live) {
+      const anchor = fy.h.radarAnchor?.() ?? "";
+      if (cur) name = cur.label;
+      text = cur
+        ? `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}« changer d'ambiance », dans le lecteur, essaie un autre coin de ce cap, puis les caps voisins.`
+        : `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}envie d'autre chose ? choisis un cap sur le cadran, le radar s'y rend tout de suite.`;
+      state = `<span class="acc">[on]</span> en écoute · ${count}`;
+    } else {
+      text = caps.length
+        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap sur le cadran : plus son écho est près du centre, plus c'est chez toi.`
+        : `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi : ce que tu écoutes jusqu'au bout l'emmène plus loin, ce que tu passes l'en éloigne.`;
+      const names = (this.radarSeeds ?? []).slice(0, 3).map((x) => x.name);
+      state = ready ? `<span class="acc">[ok]</span> pour commencer : ${esc(names.join(", "))}…` : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
+    }
+    b.querySelector(".rname").textContent = name;
+    b.querySelector(".rs").innerHTML = text;
+    b.querySelector(".rst").innerHTML = state;
   };
 
-  /** L'appli signale que le Radar a changé (lancé, arrêté, nouvelle découverte). */
+  /** L'appli signale que le Radar a changé (lancé, arrêté, nouvelle découverte, caps repérés). */
   P.onRadar = function () {
     if (this.active && this.radarEl?.isConnected) this.paintRadar();
   };
 
-  /** Écran radar en caractères : un faisceau qui tourne, et les artistes repérés qui s'allument à son passage. */
+  /** L'écran du cadran : un faisceau qui tourne, l'écho de chaque cap, et un rayon vers le cap visé. */
   P.drawRadar = function () {
     const b = this.radarEl;
     if (!b?.isConnected) return;
     const pre = b.querySelector(".rdr");
+    if (!pre.offsetParent) return; // écran masqué (fenêtre étroite)
     const live = b.classList.contains("live");
     const t = performance.now() / 1000;
-    const beam = (t * (live ? 2.6 : 1.1)) % (Math.PI * 2);
-    const Wc = 23;
-    const Hc = 11;
-    const cx = 11;
-    const cy = 5;
-    const R = 5.2;
-    const blips = (this.radarSeeds ?? []).slice(0, 7).map((s) => {
-      const h = hashStr(s.name ?? "");
-      const a = ((h % 628) / 100) % (Math.PI * 2);
-      const d = 1.4 + ((h >>> 9) % 34) / 10;
-      return { x: Math.round(cx + Math.cos(a) * d * 2), y: Math.round(cy + Math.sin(a) * d), a };
+    const beam = (t * (live ? 2.4 : 1)) % (Math.PI * 2);
+    const { W, H, cx, cy, R } = DIAL;
+    const caps = this.radarCaps ?? [];
+    const aim = this.radarHover ?? this.radarPick ?? this.radarCur;
+    const cells = new Map(); // "x,y" → { ch, a (angle), mine, aim }
+    let ray = null;
+    caps.forEach((c, k) => {
+      const right = k < 7;
+      const i = right ? k : 13 - k;
+      const s = (capRow(i) - cy) / R;
+      const a = right ? Math.asin(s) : Math.PI - Math.asin(s);
+      const d = R * (c.count ? 0.84 - 0.56 * c.share : 0.86);
+      const x = Math.round(cx + Math.cos(a) * d * 2);
+      const y = Math.round(cy + Math.sin(a) * d);
+      cells.set(`${x},${y}`, { a: (a + Math.PI * 2) % (Math.PI * 2), mine: !!c.count, aim: c.id === aim });
+      if (c.id === aim) ray = { a, d };
     });
+    // Le rayon : du centre jusqu'au bord, dans la direction du cap visé.
+    const rayCells = new Map();
+    if (ray) {
+      const cs = Math.cos(ray.a);
+      const sn = Math.sin(ray.a);
+      // Un relèvement en pointillé : une marque toutes les deux colonnes, jusqu'à l'écho du cap.
+      for (let q = 1; q < ray.d - 0.3; q += 0.2) {
+        const x = Math.round(cx + cs * q * 2);
+        if ((x - cx) % 2 === 0) rayCells.set(`${x},${Math.round(cy + sn * q)}`, 1);
+      }
+    }
     let out = "";
-    for (let y = 0; y < Hc; y++) {
-      for (let x = 0; x < Wc; x++) {
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
         const dx = (x - cx) / 2;
         const dy = y - cy;
         const d = Math.hypot(dx, dy);
@@ -1216,19 +1325,22 @@ export function installMore(Theme, u) {
         if (ang < 0) ang += Math.PI * 2;
         let lag = beam - ang; // retard sur le faisceau : 0 = dessous, plus grand = passé depuis longtemps
         if (lag < 0) lag += Math.PI * 2;
-        const bl = blips.find((q) => q.x === x && q.y === y);
+        const key = `${x},${y}`;
+        const bl = cells.get(key);
         if (x === cx && y === cy) out += "<b>o</b>";
-        else if (bl) out += lag < 2.4 ? "<b>*</b>" : "<i>·</i>";
-        else if (lag < 0.2 && d <= R) out += "<b>#</b>";
-        else if (lag < 0.55 && d <= R) out += "+";
-        else if (lag < 1.1 && d <= R) out += "<i>-</i>";
+        else if (bl) out += bl.aim ? "<b>@</b>" : bl.mine ? (lag < 2.2 ? "<b>*</b>" : "<u>*</u>") : lag < 1.4 ? "<u>+</u>" : "<i>+</i>";
+        else if (rayCells.has(key)) out += "<b>·</b>";
+        else if (lag < 0.1 && d <= R) out += "<b>#</b>";
+        else if (lag < 0.3 && d <= R) out += "+";
+        else if (lag < 0.62 && d <= R) out += "<u>-</u>";
+        else if (lag < 1 && d <= R) out += "<i>·</i>";
         else if (Math.abs(d - R) < 0.36) out += "<i>:</i>";
-        else if (Math.abs(d - R * 0.5) < 0.3) out += "<i>.</i>";
+        else if (Math.abs(d - R * 0.62) < 0.26 || Math.abs(d - R * 0.3) < 0.26) out += "<i>.</i>";
         else out += " ";
       }
       out += "\n";
     }
-    pre.innerHTML = out;
+    if (out !== this.radarFrame) pre.innerHTML = this.radarFrame = out;
   };
 
   /** Appelé dix fois par seconde par le thème : petites animations de ces pages. */

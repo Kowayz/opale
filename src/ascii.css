@@ -469,16 +469,35 @@ h4{font-size:11px;font-weight:400;letter-spacing:.2em;color:var(--acc);margin:22
 .hello > b{font-size:22px;white-space:nowrap}
 .hello > span{font-size:11px;color:var(--dim);text-align:right}
 .hello > span b{font-weight:400;color:var(--fg)}
-.radar{display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;padding:14px 20px;margin-bottom:10px;
-  border:1px solid var(--faint);background:linear-gradient(100deg,rgba(var(--acc-rgb),.11),transparent 62%);transition:border-color .3s,box-shadow .3s}
+.radar{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 30px;align-items:center;padding:16px 22px;margin-bottom:10px;
+  border:1px solid var(--faint);background:radial-gradient(ellipse 46ch 22em at 45ch 50%,rgba(var(--acc-rgb),.13),transparent 72%);transition:border-color .3s,box-shadow .3s}
 .radar.live{border-color:var(--acc);box-shadow:0 0 26px rgba(var(--acc-rgb),.22),inset 0 0 30px rgba(var(--acc-rgb),.07)}
-.rdr{font:inherit;line-height:1.18;color:rgba(var(--acc-rgb),.85);text-shadow:0 0 8px rgba(var(--acc-rgb),.45)}
+.radar.nocaps{background:linear-gradient(100deg,rgba(var(--acc-rgb),.11),transparent 62%)}
+.dial{--lh:1.18em;position:relative;width:89ch;height:calc(17 * var(--lh));flex:none}
+.radar.nocaps .dial{width:37ch}
+.rdr{position:absolute;left:26ch;top:0;margin:0;font:inherit;line-height:var(--lh);color:rgba(var(--acc-rgb),.85);text-shadow:0 0 8px rgba(var(--acc-rgb),.45);pointer-events:none}
+.radar.nocaps .rdr{left:0}
 .rdr b{font-weight:400;color:#fff;text-shadow:0 0 10px rgba(var(--acc-rgb),1)}
+.rdr u{text-decoration:none;color:var(--acc)}
 .rdr i{font-style:normal;color:var(--dim);text-shadow:none}
+.cap{position:absolute;display:flex;align-items:center;gap:1ch;height:calc(var(--lh) + 8px);margin-top:-4px;padding:0 1ch;line-height:var(--lh);
+  white-space:nowrap;color:var(--dim);border:1px solid transparent;transition:color .15s,border-color .15s,background .15s}
+.cap.l{flex-direction:row-reverse}
+.cap.mine{color:var(--fg)}
+.cap::before{content:"--";color:var(--faint);letter-spacing:-.05em}
+.cm{font-size:11px;letter-spacing:.06em;color:var(--faint)}
+.cm b{font-weight:400;color:var(--acc);text-shadow:0 0 7px rgba(var(--acc-rgb),.7)}
+.cap:hover,.cap:focus-visible{color:#fff;border-color:rgba(var(--acc-rgb),.55);background:rgba(var(--acc-rgb),.1);outline:0}
+.cap:hover::before,.cap:focus-visible::before,.cap.on::before{color:var(--acc)}
+.cap.on{color:var(--acc);border-color:var(--acc);background:rgba(var(--acc-rgb),.14);text-shadow:0 0 10px rgba(var(--acc-rgb),.7)}
+.cap.busy{animation:blk .7s steps(1) infinite}
 .rtx{min-width:0}
-.rt{font-size:19px;font-weight:700;margin:6px 0 6px}
-.rs{max-width:66ch;font-size:12px;line-height:1.6;color:var(--dim)}
-.rst{margin-top:9px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt{display:flex;align-items:baseline;gap:1ch;margin:8px 0 7px;font-size:19px;font-weight:700;white-space:nowrap}
+.rcap{font-size:12px;font-weight:400;letter-spacing:.1em;color:var(--dim)}
+.rname{overflow:hidden;text-overflow:ellipsis}
+.rs{max-width:58ch;min-height:4.8em;font-size:12px;line-height:1.6;color:var(--dim)}
+.rs b{font-weight:400;color:var(--fg)}
+.rst{margin-top:6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .racts{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
 .btn:disabled{opacity:.35;pointer-events:none;box-shadow:none}
 .btn.busy{opacity:.7;animation:blk .7s steps(1) infinite}
@@ -529,7 +548,22 @@ h4{font-size:11px;font-weight:400;letter-spacing:.2em;color:var(--acc);margin:22
   .hello > span{display:none}
   .dbody{grid-template-columns:200px 1fr}
 }
-@media (max-width:860px){ .rdr{display:none} .radar{grid-template-columns:1fr} }
+@media (max-width:1200px){
+  .radar{grid-template-columns:1fr;justify-items:center}
+  .rtx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;align-items:end;width:100%;max-width:100ch}
+  .rs{max-width:none;min-height:4.8em}
+  .rst{margin-top:0}
+}
+@media (max-width:820px){
+  .rdr{display:none}
+  .dial,.radar.nocaps .dial{display:flex;flex-wrap:wrap;gap:6px;width:auto;height:auto}
+  .cap,.cap.l{position:static;margin:0;border-color:var(--faint);flex-direction:row}
+  .cap::before{display:none}
+  .radar.nocaps .dial{display:none}
+  .rtx{display:block}
+  .rs{min-height:3.2em}
+  .rst{margin-top:6px}
+}
 .dlg.working .dopt:not(.busy){opacity:.35;pointer-events:none}
 
 /* ── la file (panneau latéral) : en cours, à suivre, déjà joués ── */

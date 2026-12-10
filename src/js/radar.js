@@ -110,6 +110,9 @@ export class RadarStation {
     this.objects = new Map(); // uri → titre complet (pour l'affichage dans « À suivre »)
     this.count = 0;
     this.busy = false;
+    this.direction = null; // cap choisi au lancement ({ id, label } : « rap fr », « latino »…), ou null : tes goûts du moment
+    this.dirVisited = new Set();
+    this.dirSwitches = 0;
     this.heard = new Set(); // titres du Radar déjà joués pendant la séance
     this.aliasOf = new Map(); // identifiant joué par Spotify → identifiant envoyé par Opale
   }
@@ -470,6 +473,10 @@ export class RadarStation {
     this.active = true;
     const session = ++this.session; // un arrêt (ou un nouveau départ) pendant le lancement annule celui-ci
     const alive = () => this.active && this.session === session;
+    if (opts.direction) {
+      this.direction = { id: opts.direction.id, label: opts.direction.label, vibe: opts.vibe ?? "" };
+      this.dirVisited.add(opts.direction.id);
+    }
     this.known = this.h.knownArtists?.() ?? new Set();
     this.recent = this.h.recentUris?.() ?? new Set(); // déjà entendus récemment, Radar ou pas (exclus des découvertes)
     this.veryRecent = this.h.recentUris?.(12) ?? new Set(); // les tout derniers : pas remis tout de suite
@@ -1059,7 +1066,43 @@ export class RadarStation {
    * actuel, et dont la radio ne recoupe presque pas la sienne), puis couloir reconstruit autour d'elle.
    * Renvoie le nom de la nouvelle ancre, ou null s'il n'y a pas d'autre ambiance dans tes écoutes.
    */
+  /**
+   * « Changer d'ambiance » quand un cap est choisi : on reste d'abord dans le cap, autour d'un autre de
+   * ses artistes (deux fois), puis on passe à un cap voisin, et ainsi de suite sans jamais revenir sur
+   * un cap déjà essayé pendant la séance.
+   */
+  async switchInCap() {
+    if (++this.dirSwitches <= 2) {
+      this.tried ??= new Set();
+      if (this.anchor) this.tried.add(norm(this.anchor));
+      const list = this.cands ?? [];
+      const c = list.find((x) => !this.tried.has(norm(x.name)) && !this.penalized.has(norm(x.name)));
+      if (c) {
+        this.tried.add(norm(c.name));
+        await this.buildLane([c, ...list.filter((x) => x !== c)]);
+        this.afterSwitch(0);
+        if (this.direction.vibe) this.vibe = `${this.direction.vibe}, dans l'univers de ${c.name}`; // on reste dans le cap
+        return `${this.direction.label} — autour de ${c.name}`;
+      }
+    }
+    const next = this.h.nextCap?.(this.direction.id, [...this.dirVisited]);
+    if (!next) return null;
+    this.direction = { id: next.id, label: next.label, vibe: next.vibe ?? "" };
+    this.dirVisited.add(next.id);
+    this.dirSwitches = 0;
+    this.cands = next.seedArtists;
+    this.tried = new Set();
+    await this.buildLane(next.seedArtists);
+    this.afterSwitch(0);
+    this.vibe = next.vibe;
+    return `${next.label} — autour de ${this.anchor}`;
+  }
+
   async switchLane() {
+    if (this.direction) {
+      const moved = await this.switchInCap().catch(() => null);
+      if (moved) return moved;
+    }
     // Tous les artistes que tu écoutes (stats, historique, likes), pas seulement ceux du moment.
     const seen = new Set();
     const list = [...(this.h.styleCandidates?.() ?? []), ...(this.cands ?? []), ...(this.h.topArtists?.() ?? []).map((name) => ({ name, w: 0.8 }))].filter((c) => {

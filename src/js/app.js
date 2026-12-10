@@ -13,6 +13,7 @@ import { AlbumPage } from "./album.js";
 import { SearchPage } from "./search.js";
 import { ForYou, resolveFresh, greeting } from "./foryou.js";
 import { RadarStation } from "./radar.js";
+import { RadarCaps } from "./directions.js";
 import { ListenStats, StatsPage } from "./stats.js";
 import { taste } from "./taste.js";
 import { plIndex } from "./plindex.js";
@@ -2072,6 +2073,7 @@ const radar = new RadarStation({
   // Le Radar s'est arrêté de lui-même (autre chose s'est mis à jouer) : on le dit, il ne disparaît plus en silence.
   // Spotify a enchaîné tout seul pendant le Radar : on saute ce titre pour revenir au prochain du Radar
   // (sauf si c'est toi qui l'as mis dans la file).
+  nextCap: (id, visited) => caps.next(id, visited),
   onIntruder: (track) => {
     if (S.userQueued.has(track.uri)) return;
     // Le prochain titre du Radar pas encore envoyé part chez Spotify et on y passe ; s'ils y sont tous déjà, on passe.
@@ -2082,6 +2084,15 @@ const radar = new RadarStation({
     scheduleQueueRefresh(1200);
   },
   onAutoStop: () => toast("Le Radar s'est arrêté", 6000, { detail: "Autre chose s'est mis à jouer. Relance-le depuis « Pour toi » quand tu veux.", icon: "sparkle" }),
+});
+
+// Les caps du Radar : directions toutes prêtes (rap fr, latino, r&b…), calées sur tes artistes.
+const caps = new RadarCaps({
+  radioFor: (name) => radar.radioFor(name),
+  artists: () => radar.h.styleCandidates?.() ?? [],
+  onChange: () => {
+    try { ascii?.onRadar?.(); } catch {}
+  },
 });
 
 // Les playlists faites par Spotify (Daily Mix, Découvertes de la semaine…) ne sont pas lisibles par
@@ -2120,6 +2131,28 @@ const forYou = new ForYou({
     localStorage.setItem("hideSpotify", "off");
     await invoke("show_spotify").catch(() => {});
     renderSpotifyWindowItem();
+  },
+  // Caps du Radar (« rap fr », « latino », « r&b »…) : voir directions.js.
+  radarCaps: () => caps.list(),
+  radarCapsReady: () => caps.ready,
+  loadRadarCaps: () => caps.ensure(),
+  radarCap: () => (radar.active ? radar.direction : null),
+  radarAnchor: () => (radar.active ? radar.anchor ?? "" : ""),
+  onStartRadarCap: async (id) => {
+    if (!requirePlayer()) return;
+    const plan = caps.plan(id);
+    if (!plan) return;
+    S.engine.activate();
+    try {
+      toast(`Cap sur : ${plan.label}`, 4000, { detail: plan.mine ? `En partant de tes artistes du coin : ${plan.anchors.slice(0, 3).join(", ")}…` : `Un cap à explorer, autour de ${plan.anchors.slice(0, 3).join(", ")}…`, icon: "sparkle" });
+      await radar.start([], { seedArtists: plan.seedArtists, anchors: plan.anchors, vibe: plan.vibe, direction: { id: plan.id, label: plan.label } });
+      if (albumPage.isOpen) albumPage.close();
+      if (searchPage.isOpen) closeSearch();
+      S.engine.pollSoon();
+      scheduleQueueRefresh(1200);
+    } catch (e) {
+      notifyError(e, "Le Radar n'a pas pu prendre ce cap");
+    }
   },
   canStartFromCurrent: () => !!S.state?.track_window?.current_track?.artists?.[0]?.name,
   onStartRadar: async (seeds, fromCurrent = false) => {
