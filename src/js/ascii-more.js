@@ -1096,15 +1096,38 @@ export function installMore(Theme, u) {
 
   // -- Radar
 
-  // Le cadran : un écran radar en caractères, avec les « caps » (rap fr, latino, r&b…) posés autour.
-  // Chaque cap a son écho sur l'écran : près du centre = c'est chez toi, au bord = à explorer.
-  const DIAL = { W: 37, H: 17, cx: 18, cy: 8, R: 8.2, side: 26, step: 2.4 };
-  const capRow = (i) => DIAL.cy + (i - 3) * DIAL.step; // ligne (dans l'écran) du i-ème cap d'un côté
-  const capHalf = (i) => 2 * Math.sqrt(Math.max(0, DIAL.R ** 2 - (capRow(i) - DIAL.cy) ** 2)); // demi-largeur de l'écran à cette ligne
+  // La scène du Radar : un disque de milliers de petits glyphes vu en perspective, balayé par un faisceau.
+  // Chaque cap (rap fr, latino, r&b…) y est une « floraison » de caractères faite des lettres de son nom :
+  // grosse et lumineuse quand c'est chez toi, simple graine quand c'est à explorer.
+  const SCN = { cw: 4.5, ch: 6.8, data: "01+*=<>/\\#%$&@?:;xo", fps: 45 };
+  const hash2 = (x, y) => {
+    let h = (x * 374761393 + y * 668265263) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  /** Place des caps autour de l'ellipse, à distance régulière le long de son tour (pas en angle : elle est aplatie). */
+  const ringSpots = (n, rx, ry) => {
+    const N = 720;
+    const pts = [];
+    let len = 0;
+    for (let k = 0; k <= N; k++) {
+      const a = (k / N) * Math.PI * 2;
+      const x = Math.cos(a) * rx;
+      const y = Math.sin(a) * ry;
+      if (k) len += Math.hypot(x - pts[k - 1].x, y - pts[k - 1].y);
+      pts.push({ x, y, a, len });
+    }
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const target = (((i + 0.5) / n + 0.75) % 1) * len; // le premier juste à droite du haut, puis dans le sens des aiguilles
+      out.push(pts.find((q) => q.len >= target) ?? pts[N]);
+    }
+    return out;
+  };
 
   P.radarBlock = function (fy) {
     const b = el("section", "radar");
-    b.innerHTML = `<div class="dial"><pre class="rdr"></pre></div><div class="rtx"><div class="rta"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div></div><div class="rtb"><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></div>`;
+    b.innerHTML = `<div class="scn"><canvas class="rdg"></canvas><canvas class="rdr"></canvas></div><div class="rtx"><div class="rta"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div></div><div class="rtb"><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></div>`;
     this.radarEl = b;
     this.radarFy = fy;
     this.radarSeeds = fy.data?.radar ?? null;
@@ -1123,20 +1146,15 @@ export function installMore(Theme, u) {
       }
     };
 
-    // Les caps autour du cadran : 7 à droite (de haut en bas), 7 à gauche (de bas en haut), dans le sens des aiguilles.
-    const dial = b.querySelector(".dial");
+    // Un bouton (invisible, à part son nom) par floraison : survol = visée, clic = le Radar s'y rend.
+    const scn = b.querySelector(".scn");
     const caps = fy.h.radarCaps?.() ?? [];
     b.classList.toggle("nocaps", !caps.length);
     this.radarCapEls = new Map();
-    caps.forEach((c, k) => {
-      const right = k < 7;
-      const i = right ? k : 13 - k;
-      const btn = el("button", `cap ${right ? "r" : "l"}`, `<span class="cl">${esc(c.label)}</span><span class="cm"></span>`);
+    this.radarFx = { t: 0, at: 0, beam: 0, grow: new Map(), parts: [], lit: new Map(), w: 0 };
+    caps.forEach((c) => {
+      const btn = el("button", "cap", `<span class="cl">${esc(c.label)}</span>`);
       btn.dataset.id = c.id;
-      btn.style.top = `calc(${capRow(i).toFixed(2)} * var(--lh))`;
-      const edge = (DIAL.side + (right ? DIAL.cx + capHalf(i) + 2 : DIAL.cx - capHalf(i) - 1)).toFixed(1);
-      if (right) btn.style.left = `${edge}ch`;
-      else btn.style.right = `calc(100% - ${edge}ch)`;
       const over = (on) => {
         this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
         this.paintRadar();
@@ -1155,7 +1173,7 @@ export function installMore(Theme, u) {
           if (fy.h.radar?.active) this.show("play");
         });
       };
-      dial.append(btn);
+      scn.append(btn);
       this.radarCapEls.set(c.id, btn);
     });
     if (caps.length) fy.h.loadRadarCaps?.();
@@ -1217,12 +1235,9 @@ export function installMore(Theme, u) {
     this.radarCaps = caps;
     this.radarCur = cur?.id ?? null;
 
-    // Jauge de chaque cap : sa place dans tes écoutes (vide = à explorer).
     for (const c of caps) {
       const btn = this.radarCapEls?.get(c.id);
       if (!btn) continue;
-      const n = c.count ? Math.max(1, Math.round(c.share * 4)) : 0;
-      btn.querySelector(".cm").innerHTML = capsReady ? `<b>${"|".repeat(n)}</b>${"·".repeat(4 - n)}` : "····";
       btn.classList.toggle("on", cur?.id === c.id);
       btn.classList.toggle("mine", !!c.count);
       btn.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
@@ -1256,11 +1271,11 @@ export function installMore(Theme, u) {
       if (cur) name = cur.label;
       text = cur
         ? `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}« changer d'ambiance », dans le lecteur, essaie un autre coin de ce cap, puis les caps voisins.`
-        : `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}envie d'autre chose ? choisis un cap sur le cadran, le radar s'y rend tout de suite.`;
+        : `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}envie d'autre chose ? choisis un cap dans la scène, le radar s'y rend tout de suite.`;
       state = `<span class="acc">[on]</span> en écoute · ${count}`;
     } else {
       text = caps.length
-        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap sur le cadran : plus son écho est près du centre, plus c'est chez toi.`
+        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap dans la scène : plus sa floraison est grosse et lumineuse, plus c'est chez toi.`
         : `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi : ce que tu écoutes jusqu'au bout l'emmène plus loin, ce que tu passes l'en éloigne.`;
       const names = (this.radarSeeds ?? []).slice(0, 3).map((x) => x.name);
       state = ready ? `<span class="acc">[ok]</span> pour commencer : ${esc(names.join(", "))}…` : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
@@ -1275,72 +1290,217 @@ export function installMore(Theme, u) {
     if (this.active && this.radarEl?.isConnected) this.paintRadar();
   };
 
-  /** L'écran du cadran : un faisceau qui tourne, l'écho de chaque cap, et un rayon vers le cap visé. */
-  P.drawRadar = function () {
+  /** Dessine la scène du Radar (voir SCN) : le disque, le faisceau, les floraisons des caps, la poussière. */
+  P.drawRadar = function (now = performance.now()) {
     const b = this.radarEl;
-    if (!b?.isConnected) return;
-    const pre = b.querySelector(".rdr");
-    if (!pre.offsetParent) return; // écran masqué (fenêtre étroite)
+    const fx = this.radarFx;
+    if (!b?.isConnected || !fx) return;
+    const cv = b.querySelector(".rdr");
+    if (!cv.offsetParent || now - fx.at < SCN.fps) return;
+    const dt = Math.min(0.1, (now - (fx.at || now)) / 1000);
+    fx.at = now;
+    const W = cv.clientWidth;
+    const H = cv.clientHeight;
+    if (W < 40 || H < 40) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
     const live = b.classList.contains("live");
-    const t = performance.now() / 1000;
-    const beam = (t * (live ? 2.4 : 1)) % (Math.PI * 2);
-    const { W, H, cx, cy, R } = DIAL;
     const caps = this.radarCaps ?? [];
     const aim = this.radarHover ?? this.radarPick ?? this.radarCur;
-    const cells = new Map(); // "x,y" → { ch, a (angle), mine, aim }
-    let ray = null;
-    caps.forEach((c, k) => {
-      const right = k < 7;
-      const i = right ? k : 13 - k;
-      const s = (capRow(i) - cy) / R;
-      const a = right ? Math.asin(s) : Math.PI - Math.asin(s);
-      const d = R * (c.count ? 0.84 - 0.56 * c.share : 0.86);
-      const x = Math.round(cx + Math.cos(a) * d * 2);
-      const y = Math.round(cy + Math.sin(a) * d);
-      cells.set(`${x},${y}`, { a: (a + Math.PI * 2) % (Math.PI * 2), mine: !!c.count, aim: c.id === aim });
-      if (c.id === aim) ray = { a, d };
+    const picking = !!this.radarPick;
+    fx.t += dt;
+    const t = fx.t;
+    fx.beam = (fx.beam + dt * (picking ? 4.2 : live ? 1.9 : 0.8)) % (Math.PI * 2);
+    const k = parseFloat(this.$("logo").style.getPropertyValue("--k")) || 0; // le battement du son
+
+    // Géométrie : une ellipse (disque couché), le cœur au centre, les caps répartis sur son tour.
+    const cx = W / 2;
+    const cy = H / 2 - 4;
+    const rx = Math.max(120, Math.min(W / 2 - 58, 420));
+    const ry = Math.max(60, Math.min(H / 2 - 40, rx * 0.42));
+    const size = (c, sp) => (c.count ? 25 + 23 * c.share : 13) * (0.9 + 0.16 * (sp.y / (ry * 0.86))); // devant = un peu plus gros
+    const key = `${W}|${H}|${caps.map((c) => c.share.toFixed(2)).join()}`;
+    if (fx.key !== key) {
+      fx.key = key;
+      fx.spots = ringSpots(caps.length, rx * 0.86, ry * 0.86);
+      caps.forEach((c, i) => {
+        const sp = fx.spots[i];
+        const btn = this.radarCapEls?.get(c.id);
+        if (!btn) return;
+        const r = size(c, sp);
+        btn.style.left = `${cx + sp.x}px`;
+        btn.style.top = `${cy + sp.y - r * 0.85}px`;
+        btn.style.height = `${r * 1.7 + 17}px`;
+      });
+    }
+    const [r0, g0, b0] = this.eng.accent();
+    const mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0);
+    let hue0 = 0;
+    if (mx !== mn) hue0 = mx === r0 ? ((g0 - b0) / (mx - mn)) % 6 : mx === g0 ? (b0 - r0) / (mx - mn) + 2 : (r0 - g0) / (mx - mn) + 4;
+    hue0 = (hue0 * 60 + 360) % 360;
+
+    // Les floraisons : taille et éclat selon ta place dans ce cap ; celle qu'on vise s'ouvre.
+    const blooms = caps.map((c, i) => {
+      const sp = fx.spots[i];
+      const want = c.id === aim ? 1 : 0;
+      const g = (fx.grow.get(c.id) ?? 0) + (want - (fx.grow.get(c.id) ?? 0)) * Math.min(1, dt * 7);
+      fx.grow.set(c.id, g);
+      let lag = fx.beam - sp.a;
+      lag = ((lag % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const glow = Math.exp(-lag * 0.9); // rémanence après le passage du faisceau
+      return {
+        x: cx + sp.x,
+        y: cy + sp.y,
+        r: (size(c, sp) + g * 10) * (1 + (c.id === aim && picking ? 0.12 * Math.sin(t * 16) : 0)),
+        lum: (c.count ? 0.7 + 0.34 * c.share : 0.4) + g * 0.5 + glow * 0.3 + (live && c.id !== aim ? -0.16 : 0),
+        hue: (hue0 + ((i * 47) % 68) - 34 + 360) % 360,
+        word: c.label.replace(/[^a-zà-ÿ&]/gi, "") || "opale",
+        ph: i * 1.7,
+        aim: c.id === aim,
+        mine: !!c.count,
+      };
     });
-    // Le rayon : du centre jusqu'au bord, dans la direction du cap visé.
-    const rayCells = new Map();
-    if (ray) {
-      const cs = Math.cos(ray.a);
-      const sn = Math.sin(ray.a);
-      // Un relèvement en pointillé : une marque toutes les deux colonnes, jusqu'à l'écho du cap.
-      for (let q = 1; q < ray.d - 0.3; q += 0.2) {
-        const x = Math.round(cx + cs * q * 2);
-        if ((x - cx) % 2 === 0) rayCells.set(`${x},${Math.round(cy + sn * q)}`, 1);
+
+    // La poussière : des grains qui glissent du bord vers le cœur ; depuis le cap visé, ils affluent.
+    const want = live ? 150 : 100;
+    while (fx.parts.length < want) fx.parts.push({ a: Math.random() * 6.283, r: 0.25 + Math.random() * 0.85, v: 0.04 + Math.random() * 0.1, s: Math.random() });
+    const target = blooms.find((q) => q.aim);
+    for (const p of fx.parts) {
+      p.r -= p.v * dt * (live ? 1.8 : 1) * (p.from ? 3.2 : 1);
+      p.a += dt * (0.25 + (1 - p.r) * 0.5);
+      if (p.r < 0.06) {
+        p.r = 1.02 + Math.random() * 0.1;
+        p.a = Math.random() * 6.283;
+        p.from = null;
+        if (target && Math.random() < 0.6) p.from = { x: target.x + (Math.random() - 0.5) * target.r, y: target.y + (Math.random() - 0.5) * target.r * 0.8 };
       }
     }
-    let out = "";
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const dx = (x - cx) / 2;
-        const dy = y - cy;
-        const d = Math.hypot(dx, dy);
-        if (d > R + 0.3) {
-          out += " ";
-          continue;
+
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    g.font = `700 7.4px ${u.MONO}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    const cols = Math.floor(W / SCN.cw);
+    const rows = Math.floor(H / SCN.ch);
+    const pmap = new Map();
+    for (const p of fx.parts) {
+      let px, py;
+      if (p.from) {
+        const q = Math.min(1, Math.max(0, (1.05 - p.r) / 1)); // 0 au départ du cap, 1 au cœur
+        px = p.from.x + (cx - p.from.x) * q + Math.sin(p.s * 40 + q * 9) * 5 * (1 - q);
+        py = p.from.y + (cy - p.from.y) * q + Math.cos(p.s * 31 + q * 7) * 3 * (1 - q);
+      } else {
+        px = cx + Math.cos(p.a) * p.r * rx;
+        py = cy + Math.sin(p.a) * p.r * ry;
+      }
+      pmap.set(Math.floor(px / SCN.cw) + Math.floor(py / SCN.ch) * 4096, p.from ? 2 : 1);
+    }
+    const coreR = 34 + k * 8 + (aim ? 0 : 3 * Math.sin(t * 1.6));
+    const DATA = SCN.data;
+    for (let yy = 0; yy < rows; yy++) {
+      const py = (yy + 0.5) * SCN.ch;
+      const v = (py - cy) / ry;
+      for (let xx = 0; xx < cols; xx++) {
+        const px = (xx + 0.5) * SCN.cw;
+        const uu = (px - cx) / rx;
+        const r = Math.hypot(uu, v);
+        const n = hash2(xx, yy);
+        let lum = 0;
+        let hue = hue0;
+        let sat = 82;
+        let chr = "";
+        let solid = 0; // 1 = matière pleine (floraison, cœur) : tous les glyphes sont tracés ; sinon semis de points
+        if (r < 1.04) {
+          let ang = Math.atan2(v, uu);
+          if (ang < 0) ang += Math.PI * 2;
+          let lag = fx.beam - ang;
+          if (lag < 0) lag += Math.PI * 2;
+          // une galaxie : deux bras en spirale qui tournent lentement, plus denses vers le cœur
+          const arm = 0.5 + 0.5 * Math.cos(2 * (ang - Math.log(r + 0.06) * 2.6) - t * 0.25);
+          const edge = Math.min(1, (1.04 - r) * 7);
+          const a4 = arm * arm * arm * arm;
+          lum = (0.02 + 0.3 * a4 * (1 - r * 0.5) + (1 - r) * (1 - r) * 0.22) * edge;
+          hue = hue0 + (arm - 0.5) * 30 - r * 12;
+          // l'orbite des caps : un pointillé net qui défile
+          if (Math.abs(r - 0.86) < 0.011 && Math.sin(ang * 44 - t * 0.6) > 0.1) {
+            lum += 0.34;
+            solid = 2;
+          }
+          // le faisceau : un trait net, puis une traîne qui s'éteint
+          const sweep = Math.exp(-lag * 2.2) * Math.min(1, r * 5);
+          lum += sweep * 0.55;
+          sat -= sweep * 30;
+          if (lag * r * rx < 3.2) {
+            lum += 0.7;
+            solid = 1;
+          }
+        } else if (n > 0.975) {
+          lum = 0.1 + 0.26 * (0.5 + 0.5 * Math.sin(t * 0.9 + n * 90)); // quelques étoiles autour
+          solid = 2;
         }
-        let ang = Math.atan2(dy, dx);
-        if (ang < 0) ang += Math.PI * 2;
-        let lag = beam - ang; // retard sur le faisceau : 0 = dessous, plus grand = passé depuis longtemps
-        if (lag < 0) lag += Math.PI * 2;
-        const key = `${x},${y}`;
-        const bl = cells.get(key);
-        if (x === cx && y === cy) out += "<b>o</b>";
-        else if (bl) out += bl.aim ? "<b>@</b>" : bl.mine ? (lag < 2.2 ? "<b>*</b>" : "<u>*</u>") : lag < 1.4 ? "<u>+</u>" : "<i>+</i>";
-        else if (rayCells.has(key)) out += "<b>·</b>";
-        else if (lag < 0.1 && d <= R) out += "<b>#</b>";
-        else if (lag < 0.3 && d <= R) out += "+";
-        else if (lag < 0.62 && d <= R) out += "<u>-</u>";
-        else if (lag < 1 && d <= R) out += "<i>·</i>";
-        else if (Math.abs(d - R) < 0.36) out += "<i>:</i>";
-        else if (Math.abs(d - R * 0.62) < 0.26 || Math.abs(d - R * 0.3) < 0.26) out += "<i>.</i>";
-        else out += " ";
+        // le cœur : tes goûts du moment
+        const dc = Math.hypot(px - cx, (py - cy) * 1.2);
+        if (dc < coreR * 2.4) {
+          const c = Math.exp(-(dc * dc) / (coreR * coreR * 0.7));
+          lum += c * (1.25 + k * 0.3);
+          sat -= c * 50;
+          if (c > 0.3) {
+            solid = 1;
+            chr = "opale"[(xx + yy * 2) % 5];
+          }
+        }
+        // les floraisons
+        for (const q of blooms) {
+          const dx = px - q.x;
+          const dy = (py - q.y) * 1.12;
+          if (Math.abs(dx) > q.r * 2 || Math.abs(dy) > q.r * 2) continue;
+          const a2 = Math.atan2(dy, dx);
+          const wob = 1 + 0.2 * Math.sin(a2 * 3 + t * 0.9 + q.ph) + 0.13 * Math.sin(a2 * 5 - t * 0.6 + q.ph * 2);
+          const d = Math.hypot(dx, dy) / (q.r * wob);
+          if (d > 1.9) continue;
+          const f = Math.exp(-d * d * 1.7) * (0.74 + 0.26 * hash2(xx + ((t * 2.5 + q.ph) | 0), yy));
+          if (f < 0.04) continue;
+          hue = q.hue + (f - 0.5) * 30;
+          sat = q.mine ? 100 - f * 38 : 42;
+          chr = q.word[(xx + yy * 3) % q.word.length];
+          lum = lum * (1 - Math.min(1, f * 1.6)) + f * q.lum * 1.55;
+          if (f > 0.3 || n < f * 2.6) solid = 1;
+          else lum = 0; // bord de la floraison : des lettres qui s'en détachent
+        }
+        const pt = pmap.get(xx + yy * 4096);
+        if (pt) {
+          lum = Math.max(lum, pt === 2 ? 1 : 0.7);
+          if (pt === 2 && target) hue = target.hue;
+          chr = pt === 2 ? "*" : "+";
+          solid = 1;
+        }
+        if (lum < 0.03) continue;
+        // hors matière pleine : un semis, d'autant plus serré que la zone est lumineuse (comme une poussière d'étoiles)
+        if (!solid && n > lum * 2.3 + 0.04) continue;
+        lum = Math.min(1, solid ? lum : 0.2 + lum * 1.1);
+        const tw = solid === 1 ? 1 : 0.72 + 0.28 * Math.sin(t * 2.2 + n * 50);
+        const m = (n * 7919) % 1;
+        const ch = chr || (solid === 2 || lum < 0.4 ? (m < 0.5 ? "." : "·") : lum < 0.62 ? ":+*"[(m * 3) | 0] : DATA[(m * DATA.length) | 0]);
+        g.fillStyle = lum > 0.94 ? "#fff" : `hsl(${((hue | 0) + 360) % 360} ${Math.max(0, sat) | 0}% ${(14 + lum * tw * 66) | 0}%)`;
+        g.fillText(ch, px, py);
       }
-      out += "\n";
     }
-    if (out !== this.radarFrame) pre.innerHTML = this.radarFrame = out;
+    // le halo : la même image, floue, glissée dessous (c'est lui qui fait « briller » les glyphes)
+    const glow = b.querySelector(".rdg");
+    if (glow) {
+      if (glow.width !== cv.width || glow.height !== cv.height) {
+        glow.width = cv.width;
+        glow.height = cv.height;
+      }
+      const g2 = glow.getContext("2d");
+      g2.clearRect(0, 0, glow.width, glow.height);
+      g2.drawImage(cv, 0, 0);
+    }
   };
 
   /** Appelé dix fois par seconde par le thème : petites animations de ces pages. */
