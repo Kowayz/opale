@@ -1096,43 +1096,33 @@ export function installMore(Theme, u) {
 
   // -- Radar
 
-  // La scène du Radar : un disque de milliers de petits glyphes vu en perspective, balayé par un faisceau.
-  // Chaque cap (rap fr, latino, r&b…) y est une « floraison » de caractères faite des lettres de son nom :
-  // grosse et lumineuse quand c'est chez toi, simple graine quand c'est à explorer.
+  // Le Radar : un vortex de milliers de petits glyphes (une galaxie vue en perspective, balayée par un
+  // faisceau, avec un cœur « opale »), et dessous les caps : une carte ronde par idée de mix (rap fr,
+  // latino, r&b…), à l'effigie de ton artiste du coin. Viser une carte « accorde » le vortex sur elle.
   const SCN = { cw: 4.5, ch: 6.8, data: "01+*=<>/\\#%$&@?:;xo", fps: 45 };
   const hash2 = (x, y) => {
     let h = (x * 374761393 + y * 668265263) | 0;
     h = (h ^ (h >>> 13)) * 1274126177;
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
-  /** Place des caps autour de l'ellipse, à distance régulière le long de son tour (pas en angle : elle est aplatie). */
-  const ringSpots = (n, rx, ry) => {
-    const N = 720;
-    const pts = [];
-    let len = 0;
-    for (let k = 0; k <= N; k++) {
-      const a = (k / N) * Math.PI * 2;
-      const x = Math.cos(a) * rx;
-      const y = Math.sin(a) * ry;
-      if (k) len += Math.hypot(x - pts[k - 1].x, y - pts[k - 1].y);
-      pts.push({ x, y, a, len });
-    }
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const target = (((i + 0.5) / n + 0.75) % 1) * len; // le premier juste à droite du haut, puis dans le sens des aiguilles
-      out.push(pts.find((q) => q.len >= target) ?? pts[N]);
-    }
-    return out;
+  const capHue = (i) => ((i * 47) % 68) - 34; // teinte d'un cap, en écart à la couleur de la pochette
+  const hueOf = ([r0, g0, b0]) => {
+    const mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0);
+    let h = 0;
+    if (mx !== mn) h = mx === r0 ? ((g0 - b0) / (mx - mn)) % 6 : mx === g0 ? (b0 - r0) / (mx - mn) + 2 : (r0 - g0) / (mx - mn) + 4;
+    return (h * 60 + 360) % 360;
   };
 
   P.radarBlock = function (fy) {
-    const b = el("section", "radar");
-    b.innerHTML = `<div class="scn"><canvas class="rdg"></canvas><canvas class="rdr"></canvas></div><div class="rtx"><div class="rta"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div></div><div class="rtb"><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></div>`;
+    const b = el("div", "rwrap");
+    b.innerHTML = `<section class="radar"><div class="scn"><canvas class="rdg"></canvas><canvas class="rdr"></canvas></div><div class="rtx"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></section>`;
     this.radarEl = b;
     this.radarFy = fy;
     this.radarSeeds = fy.data?.radar ?? null;
     this.radarHover = null;
     this.radarPick = null;
+    this.radarOrder = "";
+    this.radarFx = { t: 0, at: 0, beam: 0, tune: 0, hue: 0, word: "opale", parts: [] };
     const go = b.querySelector(".rgo");
     const alt = b.querySelector(".ralt");
     const busy = async (btn, fn) => {
@@ -1146,37 +1136,40 @@ export function installMore(Theme, u) {
       }
     };
 
-    // Un bouton (invisible, à part son nom) par floraison : survol = visée, clic = le Radar s'y rend.
-    const scn = b.querySelector(".scn");
+    // Les caps : une carte par idée de mix. Survol = le vortex s'accorde dessus, clic = le Radar s'y rend.
     const caps = fy.h.radarCaps?.() ?? [];
-    b.classList.toggle("nocaps", !caps.length);
     this.radarCapEls = new Map();
-    this.radarFx = { t: 0, at: 0, beam: 0, grow: new Map(), parts: [], lit: new Map(), w: 0 };
-    caps.forEach((c) => {
-      const btn = el("button", "cap", `<span class="cl">${esc(c.label)}</span>`);
-      btn.dataset.id = c.id;
-      const over = (on) => {
-        this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
-        this.paintRadar();
-      };
-      btn.onmouseenter = btn.onfocus = () => over(true);
-      btn.onmouseleave = btn.onblur = () => over(false);
-      btn.onclick = () => {
-        if (fy.h.radar?.active && fy.h.radarCap?.()?.id === c.id) return this.show("play");
-        busy(btn, async () => {
-          this.radarPick = c.id;
-          try {
-            await fy.h.onStartRadarCap(c.id);
-          } finally {
-            this.radarPick = null;
-          }
-          if (fy.h.radar?.active) this.show("play");
-        });
-      };
-      scn.append(btn);
-      this.radarCapEls.set(c.id, btn);
-    });
-    if (caps.length) fy.h.loadRadarCaps?.();
+    if (caps.length) {
+      const cards = caps.map((c, i) => {
+        const card = el("button", "capc", `<span class="cpl"><span class="cring"></span><span class="cgo">|&gt;</span></span><span class="ct">${esc(c.label)}</span><span class="cs"></span>`);
+        card.dataset.id = c.id;
+        card.dataset.i = i;
+        const over = (on) => {
+          this.radarHover = on ? c.id : this.radarHover === c.id ? null : this.radarHover;
+          this.paintRadar();
+        };
+        card.onmouseenter = card.onfocus = () => over(true);
+        card.onmouseleave = card.onblur = () => over(false);
+        card.onclick = () => {
+          if (fy.h.radar?.active && fy.h.radarCap?.()?.id === c.id) return this.show("play");
+          busy(card, async () => {
+            this.radarPick = c.id;
+            try {
+              await fy.h.onStartRadarCap(c.id);
+            } finally {
+              this.radarPick = null;
+            }
+            if (fy.h.radar?.active) this.show("play");
+          });
+        };
+        this.radarCapEls.set(c.id, card);
+        return card;
+      });
+      const shelf = this.shelf("où on va aujourd'hui ?", "choisis un cap : le radar part direct dans ce style, en partant de tes artistes du coin", cards);
+      shelf.classList.add("capsh");
+      b.append(shelf);
+      fy.h.loadRadarCaps?.();
+    }
 
     go.onclick = () => {
       const r = fy.h.radar;
@@ -1220,7 +1213,7 @@ export function installMore(Theme, u) {
     return b;
   };
 
-  /** Met le bloc Radar à jour : le cap affiché (survolé, ou celui en cours), les jauges des caps, les boutons. */
+  /** Met le bloc Radar à jour : le cap affiché (survolé, ou celui en cours), les cartes des caps, les boutons. */
   P.paintRadar = function () {
     const b = this.radarEl;
     const fy = this.radarFy;
@@ -1235,12 +1228,29 @@ export function installMore(Theme, u) {
     this.radarCaps = caps;
     this.radarCur = cur?.id ?? null;
 
+    // Les cartes : tes caps d'abord (du plus au moins écouté), puis ceux à explorer.
+    const hue0 = hueOf(this.eng.accent());
+    const list = (a, n) => esc(a.slice(0, n).join(", "));
     for (const c of caps) {
-      const btn = this.radarCapEls?.get(c.id);
-      if (!btn) continue;
-      btn.classList.toggle("on", cur?.id === c.id);
-      btn.classList.toggle("mine", !!c.count);
-      btn.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
+      const card = this.radarCapEls?.get(c.id);
+      if (!card) continue;
+      card.classList.toggle("on", cur?.id === c.id);
+      card.classList.toggle("mine", !!c.count);
+      card.classList.toggle("new", capsReady && !c.count);
+      card.style.setProperty("--ch", `${(hue0 + capHue(+card.dataset.i) + 360) % 360}`);
+      card.querySelector(".cs").innerHTML = !capsReady ? list(c.refs, 2) : c.count ? list(c.mine, 3) : `à explorer · ${list(c.refs, 2)}`;
+      card.title = cur?.id === c.id ? "Cap en cours : retour au lecteur" : `Lancer le Radar, cap sur : ${c.label}`;
+      if ((card.dataset.pic ?? "-") !== (c.pic ?? "")) {
+        card.dataset.pic = c.pic ?? "";
+        card.querySelector(".th")?.remove();
+        card.querySelector(".cpl").prepend(this.thumb(c.pic || null, 18, 13, "round"));
+      }
+    }
+    const order = [...caps].sort((x, y) => y.share - x.share).map((c) => c.id);
+    if (order.join() !== this.radarOrder && !this.radarHover) {
+      this.radarOrder = order.join();
+      const row = b.querySelector(".capsh .srow");
+      order.forEach((id) => row?.append(this.radarCapEls.get(id)));
     }
 
     const go = b.querySelector(".rgo");
@@ -1252,9 +1262,7 @@ export function installMore(Theme, u) {
 
     // La console : le cap survolé d'abord, sinon celui en cours, sinon « tes goûts du moment ».
     const focus = caps.find((c) => c.id === (this.radarHover ?? this.radarPick)) ?? null;
-    const shown = focus ?? (cur ? caps.find((c) => c.id === cur.id) ?? cur : null);
     const count = live ? `${r.count} découverte${r.count > 1 ? "s" : ""} jusqu'ici` : "";
-    const list = (a, n) => esc(a.slice(0, n).join(", "));
     let name = "tes goûts du moment";
     let text;
     let state;
@@ -1271,11 +1279,11 @@ export function installMore(Theme, u) {
       if (cur) name = cur.label;
       text = cur
         ? `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}« changer d'ambiance », dans le lecteur, essaie un autre coin de ce cap, puis les caps voisins.`
-        : `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}envie d'autre chose ? choisis un cap dans la scène, le radar s'y rend tout de suite.`;
+        : `${anchor ? `autour de <b>${esc(anchor)}</b>. ` : ""}envie d'autre chose ? choisis un cap juste en dessous, le radar s'y rend tout de suite.`;
       state = `<span class="acc">[on]</span> en écoute · ${count}`;
     } else {
       text = caps.length
-        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap dans la scène : plus sa floraison est grosse et lumineuse, plus c'est chez toi.`
+        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap juste en dessous.`
         : `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi : ce que tu écoutes jusqu'au bout l'emmène plus loin, ce que tu passes l'en éloigne.`;
       const names = (this.radarSeeds ?? []).slice(0, 3).map((x) => x.name);
       state = ready ? `<span class="acc">[ok]</span> pour commencer : ${esc(names.join(", "))}…` : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
@@ -1290,7 +1298,7 @@ export function installMore(Theme, u) {
     if (this.active && this.radarEl?.isConnected) this.paintRadar();
   };
 
-  /** Dessine la scène du Radar (voir SCN) : le disque, le faisceau, les floraisons des caps, la poussière. */
+  /** Dessine le vortex (voir SCN) : les bras en spirale, le faisceau, le cœur, la poussière qui y tombe. */
   P.drawRadar = function (now = performance.now()) {
     const b = this.radarEl;
     const fx = this.radarFx;
@@ -1309,74 +1317,45 @@ export function installMore(Theme, u) {
     }
     const live = b.classList.contains("live");
     const caps = this.radarCaps ?? [];
-    const aim = this.radarHover ?? this.radarPick ?? this.radarCur;
+    const aimId = this.radarHover ?? this.radarPick ?? this.radarCur;
+    const aimAt = caps.findIndex((c) => c.id === aimId);
     const picking = !!this.radarPick;
     fx.t += dt;
     const t = fx.t;
     fx.beam = (fx.beam + dt * (picking ? 4.2 : live ? 1.9 : 0.8)) % (Math.PI * 2);
     const k = parseFloat(this.$("logo").style.getPropertyValue("--k")) || 0; // le battement du son
 
-    // Géométrie : une ellipse (disque couché), le cœur au centre, les caps répartis sur son tour.
-    const cx = W / 2;
-    const cy = H / 2 - 4;
-    const rx = Math.max(120, Math.min(W / 2 - 58, 420));
-    const ry = Math.max(60, Math.min(H / 2 - 40, rx * 0.42));
-    const size = (c, sp) => (c.count ? 25 + 23 * c.share : 13) * (0.9 + 0.16 * (sp.y / (ry * 0.86))); // devant = un peu plus gros
-    const key = `${W}|${H}|${caps.map((c) => c.share.toFixed(2)).join()}`;
-    if (fx.key !== key) {
-      fx.key = key;
-      fx.spots = ringSpots(caps.length, rx * 0.86, ry * 0.86);
-      caps.forEach((c, i) => {
-        const sp = fx.spots[i];
-        const btn = this.radarCapEls?.get(c.id);
-        if (!btn) return;
-        const r = size(c, sp);
-        btn.style.left = `${cx + sp.x}px`;
-        btn.style.top = `${cy + sp.y - r * 0.85}px`;
-        btn.style.height = `${r * 1.7 + 17}px`;
-      });
-    }
-    const [r0, g0, b0] = this.eng.accent();
-    const mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0);
-    let hue0 = 0;
-    if (mx !== mn) hue0 = mx === r0 ? ((g0 - b0) / (mx - mn)) % 6 : mx === g0 ? (b0 - r0) / (mx - mn) + 2 : (r0 - g0) / (mx - mn) + 4;
-    hue0 = (hue0 * 60 + 360) % 360;
+    // Accord sur le cap visé : la teinte glisse vers la sienne, les bras s'écrivent avec les lettres de son nom.
+    const hue0 = hueOf(this.eng.accent());
+    fx.tune += ((aimAt >= 0 ? 1 : 0) - fx.tune) * Math.min(1, dt * 5);
+    if (aimAt >= 0) {
+      fx.hue += (capHue(aimAt) * 1.6 - fx.hue) * Math.min(1, dt * 5);
+      fx.word = caps[aimAt].label.replace(/[^a-zà-ÿ&]/gi, "") || "opale";
+    } else fx.hue += (0 - fx.hue) * Math.min(1, dt * 3);
+    const tune = fx.tune;
+    const hueB = hue0 + fx.hue;
+    const word = fx.word;
 
-    // Les floraisons : taille et éclat selon ta place dans ce cap ; celle qu'on vise s'ouvre.
-    const blooms = caps.map((c, i) => {
-      const sp = fx.spots[i];
-      const want = c.id === aim ? 1 : 0;
-      const g = (fx.grow.get(c.id) ?? 0) + (want - (fx.grow.get(c.id) ?? 0)) * Math.min(1, dt * 7);
-      fx.grow.set(c.id, g);
-      let lag = fx.beam - sp.a;
-      lag = ((lag % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const glow = Math.exp(-lag * 0.9); // rémanence après le passage du faisceau
-      return {
-        x: cx + sp.x,
-        y: cy + sp.y,
-        r: (size(c, sp) + g * 10) * (1 + (c.id === aim && picking ? 0.12 * Math.sin(t * 16) : 0)),
-        lum: (c.count ? 0.7 + 0.34 * c.share : 0.4) + g * 0.5 + glow * 0.3 + (live && c.id !== aim ? -0.16 : 0),
-        hue: (hue0 + ((i * 47) % 68) - 34 + 360) % 360,
-        word: c.label.replace(/[^a-zà-ÿ&]/gi, "") || "opale",
-        ph: i * 1.7,
-        aim: c.id === aim,
-        mine: !!c.count,
-      };
-    });
+    // Géométrie : une ellipse (disque couché), décalée vers la droite pour laisser le texte respirer.
+    const wide = W > 760;
+    const cx = wide ? W * 0.64 : W / 2;
+    const cy = H / 2;
+    const rx = Math.max(110, Math.min(wide ? W * 0.33 : W / 2 - 16, 430));
+    const ry = Math.max(56, Math.min(H / 2 - 14, rx * 0.4));
 
-    // La poussière : des grains qui glissent du bord vers le cœur ; depuis le cap visé, ils affluent.
-    const want = live ? 150 : 100;
-    while (fx.parts.length < want) fx.parts.push({ a: Math.random() * 6.283, r: 0.25 + Math.random() * 0.85, v: 0.04 + Math.random() * 0.1, s: Math.random() });
-    const target = blooms.find((q) => q.aim);
+    // La poussière : des grains qui spiralent du bord vers le cœur ; plus vite quand on vise un cap.
+    const want = live ? 190 : 150;
+    while (fx.parts.length < want) fx.parts.push({ a: Math.random() * 6.283, r: 0.2 + Math.random() * 0.95, v: 0.04 + Math.random() * 0.1 });
+    const rush = 1 + tune * 2.4 + (live ? 0.8 : 0) + (picking ? 3 : 0);
+    const pmap = new Map();
     for (const p of fx.parts) {
-      p.r -= p.v * dt * (live ? 1.8 : 1) * (p.from ? 3.2 : 1);
-      p.a += dt * (0.25 + (1 - p.r) * 0.5);
-      if (p.r < 0.06) {
-        p.r = 1.02 + Math.random() * 0.1;
+      p.r -= p.v * dt * rush;
+      p.a += dt * (0.3 + (1.1 - p.r) * 0.9) * (1 + tune);
+      if (p.r < 0.05) {
+        p.r = 1 + Math.random() * 0.18;
         p.a = Math.random() * 6.283;
-        p.from = null;
-        if (target && Math.random() < 0.6) p.from = { x: target.x + (Math.random() - 0.5) * target.r, y: target.y + (Math.random() - 0.5) * target.r * 0.8 };
       }
+      pmap.set(Math.floor((cx + Math.cos(p.a) * p.r * rx) / SCN.cw) + Math.floor((cy + Math.sin(p.a) * p.r * ry) / SCN.ch) * 4096, 1);
     }
 
     const g = cv.getContext("2d");
@@ -1387,20 +1366,9 @@ export function installMore(Theme, u) {
     g.textBaseline = "middle";
     const cols = Math.floor(W / SCN.cw);
     const rows = Math.floor(H / SCN.ch);
-    const pmap = new Map();
-    for (const p of fx.parts) {
-      let px, py;
-      if (p.from) {
-        const q = Math.min(1, Math.max(0, (1.05 - p.r) / 1)); // 0 au départ du cap, 1 au cœur
-        px = p.from.x + (cx - p.from.x) * q + Math.sin(p.s * 40 + q * 9) * 5 * (1 - q);
-        py = p.from.y + (cy - p.from.y) * q + Math.cos(p.s * 31 + q * 7) * 3 * (1 - q);
-      } else {
-        px = cx + Math.cos(p.a) * p.r * rx;
-        py = cy + Math.sin(p.a) * p.r * ry;
-      }
-      pmap.set(Math.floor(px / SCN.cw) + Math.floor(py / SCN.ch) * 4096, p.from ? 2 : 1);
-    }
-    const coreR = 34 + k * 8 + (aim ? 0 : 3 * Math.sin(t * 1.6));
+    const coreR = 30 + k * 9 + 3 * Math.sin(t * 1.6) + tune * 5;
+    const twist = 2.6 + tune * 0.5;
+    const spin = t * 0.25 + (fx.spin = (fx.spin ?? 0) + dt * (tune * 0.9 + (picking ? 2.5 : 0)));
     const DATA = SCN.data;
     for (let yy = 0; yy < rows; yy++) {
       const py = (yy + 0.5) * SCN.ch;
@@ -1411,39 +1379,37 @@ export function installMore(Theme, u) {
         const r = Math.hypot(uu, v);
         const n = hash2(xx, yy);
         let lum = 0;
-        let hue = hue0;
-        let sat = 82;
+        let hue = hueB;
+        let sat = 84;
         let chr = "";
-        let solid = 0; // 1 = matière pleine (floraison, cœur) : tous les glyphes sont tracés ; sinon semis de points
-        if (r < 1.04) {
+        let solid = 0; // 1 = matière pleine (cœur, faisceau) ; 2 = points nets ; 0 = semis d'autant plus serré que c'est lumineux
+        if (r < 1.12) {
           let ang = Math.atan2(v, uu);
           if (ang < 0) ang += Math.PI * 2;
           let lag = fx.beam - ang;
           if (lag < 0) lag += Math.PI * 2;
-          // une galaxie : deux bras en spirale qui tournent lentement, plus denses vers le cœur
-          const arm = 0.5 + 0.5 * Math.cos(2 * (ang - Math.log(r + 0.06) * 2.6) - t * 0.25);
-          const edge = Math.min(1, (1.04 - r) * 7);
+          // deux bras en spirale qui tournent, plus denses vers le cœur ; le bord s'effiloche
+          const arm = 0.5 + 0.5 * Math.cos(2 * (ang - Math.log(r + 0.06) * twist) - spin);
+          const edge = Math.min(1, Math.max(0, (1.12 - r) * 4));
           const a4 = arm * arm * arm * arm;
-          lum = (0.02 + 0.3 * a4 * (1 - r * 0.5) + (1 - r) * (1 - r) * 0.22) * edge;
-          hue = hue0 + (arm - 0.5) * 30 - r * 12;
-          // l'orbite des caps : un pointillé net qui défile
-          if (Math.abs(r - 0.86) < 0.011 && Math.sin(ang * 44 - t * 0.6) > 0.1) {
-            lum += 0.34;
-            solid = 2;
-          }
+          lum = (0.02 + (0.34 + tune * 0.16) * a4 * (1 - r * 0.45) + (1 - r) * (1 - r) * 0.24) * edge;
+          hue = hueB + (arm - 0.5) * 34 - r * 14;
+          if (tune > 0.3 && a4 > 0.35) chr = word[(xx + yy * 3) % word.length];
           // le faisceau : un trait net, puis une traîne qui s'éteint
-          const sweep = Math.exp(-lag * 2.2) * Math.min(1, r * 5);
-          lum += sweep * 0.55;
-          sat -= sweep * 30;
-          if (lag * r * rx < 3.2) {
-            lum += 0.7;
-            solid = 1;
+          if (r < 1.02) {
+            const sweep = Math.exp(-lag * 2.2) * Math.min(1, r * 5);
+            lum += sweep * 0.5;
+            sat -= sweep * 30;
+            if (lag * r * rx < 3.2) {
+              lum += 0.7;
+              solid = 1;
+            }
           }
-        } else if (n > 0.975) {
+        } else if (n > 0.982) {
           lum = 0.1 + 0.26 * (0.5 + 0.5 * Math.sin(t * 0.9 + n * 90)); // quelques étoiles autour
           solid = 2;
         }
-        // le cœur : tes goûts du moment
+        // le cœur
         const dc = Math.hypot(px - cx, (py - cy) * 1.2);
         if (dc < coreR * 2.4) {
           const c = Math.exp(-(dc * dc) / (coreR * coreR * 0.7));
@@ -1451,42 +1417,21 @@ export function installMore(Theme, u) {
           sat -= c * 50;
           if (c > 0.3) {
             solid = 1;
-            chr = "opale"[(xx + yy * 2) % 5];
+            chr = (tune > 0.5 ? word : "opale")[(xx + yy * 2) % (tune > 0.5 ? word.length : 5)];
           }
         }
-        // les floraisons
-        for (const q of blooms) {
-          const dx = px - q.x;
-          const dy = (py - q.y) * 1.12;
-          if (Math.abs(dx) > q.r * 2 || Math.abs(dy) > q.r * 2) continue;
-          const a2 = Math.atan2(dy, dx);
-          const wob = 1 + 0.2 * Math.sin(a2 * 3 + t * 0.9 + q.ph) + 0.13 * Math.sin(a2 * 5 - t * 0.6 + q.ph * 2);
-          const d = Math.hypot(dx, dy) / (q.r * wob);
-          if (d > 1.9) continue;
-          const f = Math.exp(-d * d * 1.7) * (0.74 + 0.26 * hash2(xx + ((t * 2.5 + q.ph) | 0), yy));
-          if (f < 0.04) continue;
-          hue = q.hue + (f - 0.5) * 30;
-          sat = q.mine ? 100 - f * 38 : 42;
-          chr = q.word[(xx + yy * 3) % q.word.length];
-          lum = lum * (1 - Math.min(1, f * 1.6)) + f * q.lum * 1.55;
-          if (f > 0.3 || n < f * 2.6) solid = 1;
-          else lum = 0; // bord de la floraison : des lettres qui s'en détachent
-        }
-        const pt = pmap.get(xx + yy * 4096);
-        if (pt) {
-          lum = Math.max(lum, pt === 2 ? 1 : 0.7);
-          if (pt === 2 && target) hue = target.hue;
-          chr = pt === 2 ? "*" : "+";
+        if (pmap.has(xx + yy * 4096)) {
+          lum = Math.max(lum, 0.72 + tune * 0.25);
+          chr = tune > 0.5 ? "*" : "+";
           solid = 1;
         }
         if (lum < 0.03) continue;
-        // hors matière pleine : un semis, d'autant plus serré que la zone est lumineuse (comme une poussière d'étoiles)
         if (!solid && n > lum * 2.3 + 0.04) continue;
         lum = Math.min(1, solid ? lum : 0.2 + lum * 1.1);
         const tw = solid === 1 ? 1 : 0.72 + 0.28 * Math.sin(t * 2.2 + n * 50);
         const m = (n * 7919) % 1;
-        const ch = chr || (solid === 2 || lum < 0.4 ? (m < 0.5 ? "." : "·") : lum < 0.62 ? ":+*"[(m * 3) | 0] : DATA[(m * DATA.length) | 0]);
-        g.fillStyle = lum > 0.94 ? "#fff" : `hsl(${((hue | 0) + 360) % 360} ${Math.max(0, sat) | 0}% ${(14 + lum * tw * 66) | 0}%)`;
+        const ch = (chr && lum > 0.36 ? chr : "") || (solid === 2 || lum < 0.4 ? (m < 0.5 ? "." : "·") : lum < 0.62 ? ":+*"[(m * 3) | 0] : DATA[(m * DATA.length) | 0]);
+        g.fillStyle = lum > 0.94 ? "#fff" : `hsl(${((hue | 0) + 720) % 360} ${Math.max(0, sat) | 0}% ${(14 + lum * tw * 66) | 0}%)`;
         g.fillText(ch, px, py);
       }
     }

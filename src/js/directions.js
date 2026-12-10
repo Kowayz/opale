@@ -6,6 +6,7 @@
 // les repères complètent. Un cap où tu n'as encore personne reste proposé : il est « à explorer ».
 
 const KEY = "radarCaps";
+const PICS = "radarCapPics";
 const TTL = 14 * 86400000;
 const norm = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 
@@ -35,6 +36,11 @@ export class RadarCaps {
     this.h = h;
     this.members = null; // cap → { artiste normalisé : dans combien de radios de repères il apparaît }
     this.job = null;
+    this.pics = {}; // artiste (normalisé) → photo, pour les cartes
+    this.picJob = null;
+    try {
+      this.pics = JSON.parse(localStorage.getItem(PICS) || "{}") ?? {};
+    } catch {}
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || "null");
       if (d?.v === 1 && Date.now() - d.at < TTL && CAPS.every((c) => d.m?.[c.id])) this.members = d.m;
@@ -75,6 +81,33 @@ export class RadarCaps {
     return this.job;
   }
 
+  /** L'artiste qui « fait l'affiche » d'un cap : ton premier artiste bien ancré dans ce coin, sinon son premier repère. */
+  lead(id, mine = this.mine()) {
+    return mine.get(id)?.find((a) => a.hits >= 2)?.name ?? CAPS.find((c) => c.id === id)?.refs[0] ?? "";
+  }
+
+  /** Va chercher les photos qui manquent (une par cap), en douceur, puis prévient l'affichage. */
+  loadPics() {
+    if (this.picJob || !this.h.picFor) return this.picJob ?? Promise.resolve();
+    const mine = this.mine();
+    const need = [...new Set(CAPS.map((c) => this.lead(c.id, mine)))].filter((n) => n && this.pics[norm(n)] === undefined);
+    if (!need.length) return Promise.resolve();
+    this.picJob = (async () => {
+      for (const name of need) {
+        const url = await Promise.resolve(this.h.picFor(name)).catch(() => null);
+        if (url !== null) this.pics[norm(name)] = url ?? "";
+        await new Promise((r) => setTimeout(r, 160));
+      }
+      try {
+        localStorage.setItem(PICS, JSON.stringify(this.pics));
+      } catch {}
+      this.h.onChange?.();
+    })()
+      .catch(() => {})
+      .finally(() => (this.picJob = null));
+    return this.picJob;
+  }
+
   /** Tes artistes rangés par cap : chacun va dans le cap où il est le plus présent (à égalité : dans les deux). */
   mine() {
     const out = new Map(CAPS.map((c) => [c.id, []]));
@@ -102,6 +135,8 @@ export class RadarCaps {
     return CAPS.map((c) => ({
       id: c.id,
       label: c.label,
+      lead: this.lead(c.id, mine),
+      pic: this.pics[norm(this.lead(c.id, mine))] ?? "",
       mine: mine.get(c.id).slice(0, 5).map((a) => a.name),
       count: mine.get(c.id).length,
       refs: c.refs.slice(0, 4),

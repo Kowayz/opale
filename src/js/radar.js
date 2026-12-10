@@ -56,6 +56,7 @@ const AHEAD = 8;
 const DECAY = 0.85; // à chaque nouveau paquet, les anciennes pistes pèsent un peu moins : on suit la direction du moment
 
 const radioCache = new Map(); // artiste → titres de sa radio Deezer (partagé entre les sessions)
+const picCache = new Map(); // artiste → photo (promesse)
 const radioIds = new Map(); // artiste → identifiant Deezer (pour son genre)
 const trackInfo = new Map(); // titre → fiche Deezer (popularité, durée, artistes en featuring)
 const norm = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
@@ -194,6 +195,24 @@ export class RadarStation {
   }
 
   /** Radio Deezer d'un artiste (gardée en mémoire tant qu'Opale est ouvert). */
+  /** Photo d'un artiste (pour les cartes des caps) : une simple recherche Deezer, gardée en mémoire. */
+  picFor(name) {
+    const k = norm(name);
+    if (!picCache.has(k)) {
+      picCache.set(
+        k,
+        deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=1`)
+          .then((f) => {
+            const a = f?.data?.[0];
+            const url = a?.picture_big || a?.picture_medium || "";
+            return /\/artist\/\//.test(url) ? "" : url; // Deezer n'a pas de photo : image vide par défaut
+          })
+          .catch(() => (picCache.delete(k), "")),
+      );
+    }
+    return picCache.get(k);
+  }
+
   async radioFor(name) {
     const k = norm(name);
     if (radioCache.has(k)) return radioCache.get(k);

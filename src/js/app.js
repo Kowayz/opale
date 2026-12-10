@@ -2089,6 +2089,7 @@ const radar = new RadarStation({
 // Les caps du Radar : directions toutes prêtes (rap fr, latino, r&b…), calées sur tes artistes.
 const caps = new RadarCaps({
   radioFor: (name) => radar.radioFor(name),
+  picFor: (name) => radar.picFor(name),
   artists: () => radar.h.styleCandidates?.() ?? [],
   onChange: () => {
     try { ascii?.onRadar?.(); } catch {}
@@ -2135,7 +2136,10 @@ const forYou = new ForYou({
   // Caps du Radar (« rap fr », « latino », « r&b »…) : voir directions.js.
   radarCaps: () => caps.list(),
   radarCapsReady: () => caps.ready,
-  loadRadarCaps: () => caps.ensure(),
+  loadRadarCaps: () => {
+    caps.loadPics();
+    return caps.ensure().then(() => caps.loadPics());
+  },
   radarCap: () => (radar.active ? radar.direction : null),
   radarAnchor: () => (radar.active ? radar.anchor ?? "" : ""),
   onStartRadarCap: async (id) => {
