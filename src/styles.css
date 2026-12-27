@@ -3123,6 +3123,7 @@ body.ambient .amb-prog { opacity: 1; }
 body.theme-ascii > .aurora,
 body.theme-ascii > .titlebar,
 body.theme-ascii > #app,
+body.theme-ascii > #boot, /* il a son propre démarrage : la dernière pochette, déjà vivante */
 body.theme-ascii > #amb-prog { display: none !important; }
 /* Fenêtres qui s'ouvrent par-dessus le thème ASCII (IA Claude, clé Spotify, messages) : même habillage que lui. */
 body.theme-ascii .key-guide { background: rgba(3, 2, 6, 0.76); backdrop-filter: none; }

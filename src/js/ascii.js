@@ -11,6 +11,8 @@ import { fetchLyrics } from "./lyrics.js";
 import { createOpaleAscii } from "./ascii-engine.js";
 import { installMore } from "./ascii-more.js";
 import { installQueue } from "./ascii-queue.js";
+import { installPages } from "./ascii-pages.js";
+import { installPlay } from "./ascii-play.js";
 
 const THEME_KEY = "uiTheme";
 export const THEMES = { glass: "Verre", ascii: "ASCII" };
@@ -129,7 +131,7 @@ const TEMPLATE = `
 <link rel="stylesheet" href="ascii.css">
 <div class="root" data-view="play" style="visibility:hidden">
 <canvas id="scene"></canvas>
-<div class="app">
+<div class="app" id="app">
   <header class="bar" id="bar">
     <div class="logo" id="logo" title="Opale — retour au lecteur">
       <canvas class="orb" id="orb" width="40" height="40"></canvas>
@@ -153,6 +155,7 @@ const TEMPLATE = `
         </div>
         <button class="ck" id="mAud" title="Écoute la sortie son du PC pour battre sur la vraie musique. Rien n'est enregistré."><span class="bx"></span>son réel<small id="mAudS"></small></button>
         <button class="ck" id="mBg"><span class="bx"></span>fond vivant<small>le champ de signes derrière la pochette</small></button>
+        <button class="mi go" id="mFull"><b>plein écran ambiance</b><small>tout s'efface sauf la musique · f, ou double-clic sur la pochette</small><i>-&gt;</i></button>
         <button class="mi go" id="mExp"><b>exporter la pochette</b><small>image, affiche, texte à coller</small><i>-&gt;</i></button>
         <div class="sh">// QUALITÉ DU SON</div>
         <button class="ti" data-sound="hq"><span class="rd"></span>haute qualité<small>l'appli spotify joue en arrière-plan</small></button>
@@ -199,14 +202,14 @@ const TEMPLATE = `
         <label class="filter">&gt;<input id="plq" placeholder="filtrer les playlists" spellcheck="false" autocomplete="off"></label>
         <div id="pllist"></div>
       </div>
-      <div class="hint">ctrl+k chercher · espace lecture · ←/→ titres · ↑/↓ volume · l paroles · échap retour</div>
+      <div class="hint">ctrl+k chercher · espace lecture · ←/→ titres · ↑/↓ volume · l paroles · f plein écran · clic droit : plus · échap retour</div>
     </aside>
   </main>
 
   <footer class="dock">
     <div class="prog">
       <span id="tcur">0:00</span>
-      <div class="track" id="track"></div>
+      <div class="track" id="track"><canvas id="wave"></canvas><div class="trk" id="trk"></div></div>
       <span id="tdur">0:00</span>
     </div>
     <div class="log" id="log" title="Ouvrir le lecteur"></div>
@@ -227,6 +230,7 @@ const TEMPLATE = `
     </div>
   </footer>
 </div>
+<div class="stip" id="stip"></div>
 <div class="note" id="note"></div>
 <div class="dlg" id="dlg">
   <div class="dbox">
@@ -350,6 +354,7 @@ export class AsciiTheme {
       tagBR: this.$("tagBR"),
       root: this.root,
       fontFamily: MONO,
+      onFrame: (now, kick) => this.onFrame(now, kick),
     });
     window.OpaleAscii = this.eng;
     this.eng.setBackground(this.bgOn);
@@ -437,22 +442,39 @@ export class AsciiTheme {
     this.activeLn = -1;
     const ti = this.$("title");
     if (!tr) {
+      this.idleCover();
       this.ly = { id: null, kind: "none", items: [] };
       this.root.classList.add("nolyrics");
       this.renderLyrics();
-      this.scramble(ti, "rien en lecture ici");
-      this.$("artist").textContent = "";
+      const booting = document.body.classList.contains("booting");
+      clearInterval(this.$("artist")._s); // le nom d'avant finissait parfois de se déchiffrer par-dessus
       this.$("artist").classList.remove("lnk");
-      this.$("stat").innerHTML = `<b class="lnk" id="lkResume">|&gt; reprendre ici</b> <span class="dim">· ou choisis une playlist dans « file »</span>`;
+      this.$("artist").textContent = booting ? this.bootText : "";
+      this.root.classList.add("idle");
+      if (booting || ti.textContent === "opale") clearInterval(ti._s);
+      if (booting) {
+        if (ti.textContent !== "opale") this.scramble(ti, "opale");
+        this.$("stat").innerHTML = "";
+        this.statHtml = "";
+        this.$("tagTL").textContent = "cover.asc — démarrage";
+        this.renderLog();
+        return;
+      }
+      this.scramble(ti, "rien en lecture ici");
+      this.$("stat").innerHTML = `<b class="lnk" id="lkResume">|&gt; reprendre ici</b> <span class="dim">· ou <b class="lnk" id="lkFind">choisis quelque chose</b></span>`;
+      this.$("lkFind").onclick = () => this.show("search");
+      this.idleStart(this.$("stat"));
       this.$("lkResume").onclick = () => this.a.resumeHere();
       this.statHtml = "";
-      this.$("tagTL").textContent = "cover.asc — vide";
+      this.$("tagTL").textContent = "cover.asc — en veille";
       this.$("tdur").textContent = "0:00";
       this.$("tcur").textContent = "0:00";
       this.renderLog();
       this.markRows();
       return;
     }
+
+    this.root.classList.remove("idle");
 
     // Paroles (même source et même cache que le thème Verre, avec le même réglage de synchro).
     const lt = {
@@ -509,7 +531,7 @@ export class AsciiTheme {
     const firstArtist = tr.artists?.find((x) => x.uri);
     ar.classList.toggle("lnk", !!firstArtist);
     ar.title = firstArtist ? `Voir ${firstArtist.name}` : "";
-    ar.onclick = firstArtist ? () => this.show("coll", { type: "artist", id: idOf(firstArtist.uri), name: firstArtist.name }) : null;
+    ar.onclick = firstArtist ? () => this.openArtist(firstArtist) : null;
     const wm = this.$("wm");
     wm.classList.remove("gl");
     void wm.offsetWidth;
@@ -552,7 +574,7 @@ export class AsciiTheme {
     this.statHtml = h;
     this.$("stat").innerHTML = h;
     const lk = this.$("lkAl");
-    if (lk && tr.album?.uri) lk.onclick = () => this.show("coll", { type: "album", id: idOf(tr.album.uri), name: tr.album.name });
+    if (lk && tr.album?.uri) lk.onclick = () => this.openAlbumOf(tr);
   }
 
   renderLog() {
@@ -625,7 +647,9 @@ export class AsciiTheme {
     const st = this.state;
     if (!st) return;
     const d = st.duration || 0;
-    const pos = Math.min(this.a.position(), d || Infinity);
+    const real = Math.min(this.a.position(), d || Infinity);
+    const pos = this.seekAt ?? real; // barre tirée à la main : elle suit la souris
+    this.waveListen(real, d);
     const sec = Math.floor(pos / 1000);
     if (sec !== this.lastSec) {
       this.lastSec = sec;
@@ -648,8 +672,11 @@ export class AsciiTheme {
       this.lastF2 = f2;
       this.lastN = n;
       const f = f2 >> 1;
-      e.innerHTML = `<span class="f">${"━".repeat(f)}</span><span class="h">${f2 & 1 ? "╸" : ""}</span><span class="r">${"─".repeat(Math.max(0, n - f - (f2 & 1)))}</span>`;
+      this.$("trk").innerHTML = `<span class="f">${"━".repeat(f)}</span><span class="h">${f2 & 1 ? "╸" : ""}</span><span class="r">${"─".repeat(Math.max(0, n - f - (f2 & 1)))}</span>`;
     }
+
+    this.drawWave(pos, d);
+    if (this.view !== "play") this.$("app").style.setProperty("--pp", `${d ? ((100 * pos) / d).toFixed(1) : 0}%`); // filet sous le titre en cours, dans les listes
 
     if (this.ly.kind !== "synced" || this.view !== "play") return;
     const items = this.ly.items;
@@ -741,17 +768,19 @@ export class AsciiTheme {
   // ----- navigation entre vues -----
 
   show(v, arg, push = true) {
-    if (push && !(v === "search" && this.view === "search")) this.hist.push({ v: this.view, arg: this.curArg });
+    // chaque étape retient sa recherche et son défilement : « retour » ramène exactement où on était
+    const pane = { coll: "vColl", search: "vSearch", stats: "vStats" }[this.view];
+    if (push && !(v === "search" && this.view === "search")) this.hist.push({ v: this.view, arg: this.curArg, q: this.view === "search" ? this.lastQuery ?? "" : "", top: pane ? this.$(pane).scrollTop : 0 });
     if (this.hist.length > 40) this.hist.shift();
-    // l'accueil « Pour toi » retrouve sa place quand on y revient par « retour »
-    if (this.view === "search" && this.$("vSearch").querySelector(".home")) this.homeTop = this.$("vSearch").scrollTop;
-    this.homeBack = v === "search" && !push;
-    this.closePicker?.();
+    this.closePicker();
+    this.closeMenuCtx();
+    if (v === "play" || v === "stats") this.clearScene();
     this.view = v;
     this.curArg = arg || null;
     this.root.dataset.view = v;
     const sq = this.$("sq");
     if (v !== "search" && this.sr.activeElement !== sq) sq.value = "";
+    this.lastQuery = v === "search" ? sq.value.trim() : "";
     if (v === "coll") this.renderColl(arg);
     if (v === "search") this.renderSearch();
     if (v === "stats") this.renderStats();
@@ -765,212 +794,10 @@ export class AsciiTheme {
 
   back() {
     const h = this.hist.pop();
+    this.backTop = h?.top ?? 0;
+    if (h?.v === "search") this.$("sq").value = h.q ?? "";
     this.show(h ? h.v : "play", h && h.arg, false);
-  }
-
-  // ----- lignes de titres -----
-
-  trackRow(tr, i, play, mixed) {
-    const r = el("div", "row" + (tr.playable ? "" : " off"));
-    r.innerHTML = `<span class="n"><span>${pad2(i + 1)}</span></span><span class="t">${esc(tr.name)}${mixed ? `<small>${esc(tr.artists)}${tr.album?.name ? " · " + esc(tr.album.name) : ""}</small>` : ""}</span><span class="ex">${tr.explicit ? '<span class="lt">E</span>' : ""}<span class="ract"><button class="lt apl" title="Ajouter à une playlist (sans liker)">+pl</button><button class="lt add" title="Ajouter à la file">+file</button></span></span><span class="d">${fmt(tr.dur)}</span>`;
-    r._uri = tr.uri;
-    r.onclick = () => play(tr, i);
-    r.querySelector(".add").onclick = (e) => {
-      e.stopPropagation();
-      this.a.addToQueue(tr);
-    };
-    r.querySelector(".apl").onclick = (e) => {
-      e.stopPropagation();
-      this.openPicker(tr, e.currentTarget);
-    };
-    return r;
-  }
-
-  markRows() {
-    if (!this.built) return;
-    const uri = this.cur?.uri;
-    this.sr.querySelectorAll(".row").forEach((r) => r.classList.toggle("cur", !!uri && r._uri === uri));
-  }
-
-  // ----- page album / playlist / artiste / titres likés -----
-
-  async fetchColl(arg) {
-    const key = `${arg.type}:${arg.id}`;
-    const hit = this.colls.get(key);
-    if (hit && Date.now() - hit.at < 120000) return hit.c;
-    let c;
-    if (arg.type === "album") {
-      const al = await sp.album(arg.id);
-      const items = [...(al.tracks?.items ?? [])];
-      for (let off = items.length, next = al.tracks?.next; next && off < 300; off += 50) {
-        const page = await sp.albumTracks(arg.id, off);
-        items.push(...(page?.items ?? []));
-        next = page?.next;
-      }
-      const artists = (al.artists ?? []).map((a) => `<span class="lnk" data-art="${esc(a.id)}" data-name="${esc(a.name)}">${esc(a.name)}</span>`).join(", ");
-      c = {
-        kind: { single: "SINGLE", compilation: "COMPILATION" }[al.album_type] ?? "ALBUM",
-        t: al.name,
-        sub: `${artists} · ${yearOf(al.release_date)}`,
-        img: sp.pickImage(al.images, 300),
-        tracks: items.filter(Boolean).map((t) => T(t, al)),
-        uri: al.uri,
-        mode: "context",
-        label: al.label ? `© ${al.label}` : "",
-      };
-    } else if (arg.type === "playlist") {
-      const pl = await sp.playlist(arg.id);
-      const items = [];
-      let totalN = pl.tracks?.total ?? pl.items?.total ?? 0;
-      for (let off = 0; off < 500; off += 100) {
-        const page = await sp.playlistItems(arg.id, off);
-        items.push(...(page?.items ?? []).map((it) => it?.track ?? it?.item).filter((t) => t?.uri && t.type !== "episode"));
-        totalN = page?.total ?? totalN;
-        if (!page?.next) break;
-      }
-      c = {
-        kind: "PLAYLIST",
-        t: pl.name,
-        sub: `playlist · ${esc(pl.owner?.display_name ?? "")}`,
-        img: sp.pickImage(pl.images, 300),
-        tracks: items.map((t) => T(t)),
-        totalN,
-        mixed: true,
-        uri: pl.uri,
-        mode: "context",
-      };
-    } else if (arg.type === "liked") {
-      const items = [];
-      let totalN = 0;
-      for (let off = 0; off < 250; off += 50) {
-        const page = await sp.likedTracks(off);
-        items.push(...(page?.items ?? []).map((it) => it?.track).filter(Boolean));
-        totalN = page?.total ?? totalN;
-        if (!page?.next) break;
-      }
-      c = {
-        kind: "TITRES LIKÉS",
-        t: "Titres likés",
-        sub: "ta bibliothèque",
-        img: likedCover(),
-        tracks: items.map((t) => T(t)),
-        totalN,
-        mixed: true,
-        uri: `spotify:user:${this.lib.userId}:collection`,
-        mode: "context",
-      };
-    } else {
-      const ar = await sp.artist(arg.id);
-      const [top, rel] = await Promise.all([sp.artistTopTracks(arg.id, ar.name).catch(() => []), sp.artistReleases(arg.id, ar.name).catch(() => null)]);
-      const albums = [...(rel?.albums ?? []), ...(rel?.singles ?? [])].slice(0, 24);
-      c = {
-        kind: "ARTISTE",
-        t: ar.name,
-        sub: [followers(ar) || "artiste", ar.genres?.length ? esc(ar.genres.slice(0, 3).join(", ")) : ""].filter(Boolean).join(" · "),
-        img: sp.pickImage(ar.images, 300),
-        tracks: top.map((t) => T(t)),
-        mixed: true,
-        round: true,
-        albums,
-        uri: ar.uri,
-        mode: "tracks",
-        topLabel: "titres populaires",
-      };
-    }
-    this.colls.set(key, { at: Date.now(), c });
-    return c;
-  }
-
-  async renderColl(arg) {
-    const v = this.$("vColl");
-    v.scrollTop = 0;
-    const seq = ++this.collSeq;
-    v.innerHTML = `<div class="panel"><div class="none">[..] chargement de « ${esc(arg?.name ?? "")} »…</div></div>`;
-    let c;
-    try {
-      c = await this.fetchColl(arg);
-    } catch (e) {
-      if (seq !== this.collSeq) return;
-      v.innerHTML = `<div class="panel"><div class="none"><span class="hot">[err]</span> impossible de charger cette page.<br>${esc(e?.message ?? "")}</div></div>`;
-      return;
-    }
-    if (seq !== this.collSeq || this.view !== "coll") return;
-    this.drawColl(c);
-  }
-
-  playFrom(c, tr, i) {
-    if (c.mode === "tracks") this.a.playTracks(c.tracks.slice(i).map((t) => t.uri), c.t);
-    else this.a.playContext(c.uri, c.t, tr?.uri);
-  }
-
-  drawColl(c) {
-    const v = this.$("vColl");
-    v.innerHTML = "";
-    const p = el("div", "panel");
-    const h = el("div", "ch");
-    h.append(this.thumb(c.img, 44, 31, c.round ? "round" : ""));
-    const n = c.totalN ?? c.tracks.length;
-    const ci = el(
-      "div",
-      "ci",
-      `<div class="kind">// ${c.kind}</div><h1 class="glow">${esc(c.t)}</h1><div class="sub">${c.sub} · ${n} titre${n > 1 ? "s" : ""}${c.tracks.length && c.tracks.length >= n ? " · " + total(c.tracks) : ""}${c.topLabel ? ` · <span class="acc">${c.topLabel}</span>` : ""}</div>`,
-    );
-    const acts = el("div", "acts");
-    const b1 = el("button", "btn pri", "|&gt; lire");
-    const b2 = el("button", "btn", "shuf");
-    b1.onclick = () => (c.mode === "tracks" ? this.a.playContext(c.uri, c.t) : this.playFrom(c, null, 0));
-    b2.onclick = () => this.a.shufflePlay(c.uri, c.t);
-    acts.append(b1, b2);
-    ci.append(acts);
-    h.append(ci);
-    p.append(h);
-    p.append(el("div", "rh", '<span>#</span><span>TITRE</span><span></span><span class="d">DURÉE</span>'));
-    c.tracks.forEach((tr, i) => p.append(this.trackRow(tr, i, () => this.playFrom(c, tr, i), c.mixed)));
-    if (!c.tracks.length) p.append(el("div", "none", "[0] aucun titre lisible ici."));
-    if (c.albums?.length) {
-      p.append(el("h4", "", "// SORTIES"));
-      const cs = el("div", "cards");
-      c.albums.forEach((al) => cs.append(this.albumCard(al)));
-      p.append(cs);
-    }
-    const more = c.totalN && c.totalN > c.tracks.length ? ` · ${c.tracks.length} affichés sur ${c.totalN}` : "";
-    p.append(el("div", "foot", `-- fin de liste · ${c.tracks.length} entrées${more}${c.label ? " · " + esc(c.label) : ""} --`));
-    v.append(p);
-    p.querySelectorAll("[data-art]").forEach((a) => (a.onclick = () => this.show("coll", { type: "artist", id: a.dataset.art, name: a.dataset.name })));
-    this.markRows();
-  }
-
-  albumCard(al) {
-    const c = el("div", "card");
-    c.append(this.thumb(sp.pickImage(al.images, 64), 26, 19));
-    c.insertAdjacentHTML(
-      "beforeend",
-      `<div class="ct">${esc(al.name)}</div><div class="cs">${yearOf(al.release_date)} · ${esc((al.artists ?? []).map((a) => a.name).join(", "))}</div>`,
-    );
-    c.onclick = () => this.show("coll", { type: "album", id: al.id, name: al.name });
-    return c;
-  }
-
-  artistCard(a) {
-    const c = el("div", "card art");
-    c.append(this.thumb(sp.pickImage(a.images, 64), 26, 19, "round"));
-    c.insertAdjacentHTML("beforeend", `<div class="ct">${esc(a.name)}</div><div class="cs">artiste</div>`);
-    c.onclick = () => this.show("coll", { type: "artist", id: a.id, name: a.name });
-    return c;
-  }
-
-  playlistCard(pl) {
-    const c = el("div", "card");
-    c.append(this.thumb(pl.liked ? likedCover() : sp.pickImage(pl.images, 64), 26, 19));
-    const n = pl.liked ? this.lib.liked : pl.tracks?.total ?? pl.items?.total;
-    c.insertAdjacentHTML("beforeend", `<div class="ct">${esc(pl.name)}</div><div class="cs">playlist${n != null ? ` · ${n} titres` : ""}</div>`);
-    c.onclick = () => this.openPlaylist(pl);
-    return c;
-  }
-
-  openPlaylist(pl) {
-    if (pl.liked) this.show("coll", { type: "liked", id: "me", name: "Titres likés" });
-    else this.show("coll", { type: "playlist", id: pl.id, name: pl.name });
+    if (h?.v !== "coll" && h?.v !== "search") this.backTop = null;
   }
 
   /** DJ Spotify : lancé par le même chemin que la carte DJ du thème Verre, puis retour sur la pochette. */
@@ -983,98 +810,6 @@ export class AsciiTheme {
     const out = [];
     if (this.lib.userId) out.push({ liked: true, name: "Titres likés" });
     return out.concat(this.lib.playlists.filter(Boolean));
-  }
-
-  // ----- recherche -----
-
-  renderSearch() {
-    clearTimeout(this.searchTimer);
-    const raw = this.$("sq").value.trim();
-    const v = this.$("vSearch");
-    if (!raw) {
-      this.bestAct = null;
-      ++this.searchSeq;
-      v.innerHTML = "";
-      const p = el("div", "panel home");
-      v.append(p);
-      this.renderHome(p); // « Pour toi » : Radar, DJ, reprendre, mix du jour, nouveautés, playlists
-      v.scrollTop = this.homeBack ? this.homeTop ?? 0 : 0;
-      this.homeBack = false;
-      return;
-    }
-    this.searchTimer = setTimeout(() => this.runSearch(raw), 260);
-  }
-
-  async runSearch(raw) {
-    const v = this.$("vSearch");
-    const seq = ++this.searchSeq;
-    if (!v.querySelector(".sgrid")) v.innerHTML = `<div class="panel"><div class="sq">recherche de « <b>${esc(raw)}</b> »…</div></div>`;
-    let res;
-    try {
-      res = await sp.search(raw);
-    } catch (e) {
-      if (seq !== this.searchSeq) return;
-      v.innerHTML = `<div class="panel"><div class="none"><span class="hot">[err]</span> la recherche n'a pas abouti.<br>${esc(e?.message ?? "")}</div></div>`;
-      return;
-    }
-    if (seq !== this.searchSeq || this.view !== "search") return;
-    const q = norm(raw);
-    const rank = (s) => {
-      const n = norm(s);
-      return n.startsWith(q) ? 0 : n.includes(q) ? 1 : 9;
-    };
-    const ts = (res?.tracks?.items ?? []).filter(Boolean).map((t) => T(t));
-    const als = (res?.albums?.items ?? []).filter(Boolean);
-    const ars = (res?.artists?.items ?? []).filter(Boolean);
-    const count = ts.length + als.length + ars.length;
-    v.innerHTML = "";
-    const p = el("div", "panel");
-    p.append(el("div", "sq", `résultats pour « <b>${esc(raw)}</b> » — ${count} correspondance${count > 1 ? "s" : ""}`));
-    this.bestAct = null;
-    if (!count) {
-      p.append(el("div", "none", "[404] rien trouvé.<br>essaie un autre titre, un album ou un artiste."));
-      v.append(p);
-      return;
-    }
-    const playTrack = (tr) => (tr.album?.uri ? this.a.playContext(tr.album.uri, tr.name, tr.uri) : this.a.playTracks([tr.uri], tr.name));
-    // meilleur résultat
-    let best;
-    const art = (a) => ({ k: "ARTISTE", t: a.name, s: followers(a) || (a.genres ?? []).slice(0, 2).join(", ") || "sur Spotify", img: sp.pickImage(a.images, 300), round: true, go: () => this.show("coll", { type: "artist", id: a.id, name: a.name }), lbl: "ouvrir" });
-    const alb = (a) => ({ k: "ALBUM", t: a.name, s: `${(a.artists ?? []).map((x) => x.name).join(", ")} · ${yearOf(a.release_date)}`, img: sp.pickImage(a.images, 300), go: () => this.show("coll", { type: "album", id: a.id, name: a.name }), lbl: "ouvrir" });
-    if (ars.length && rank(ars[0].name) === 0 && !(ts.length && rank(ts[0].name) === 0 && norm(ts[0].name) === q)) best = art(ars[0]);
-    else if (als.length && rank(als[0].name) === 0 && !(ts.length && rank(ts[0].name) === 0)) best = alb(als[0]);
-    else if (ts.length) best = { k: "TITRE", t: ts[0].name, s: `${ts[0].artists}${ts[0].album?.name ? " · " + ts[0].album.name : ""}`, img: sp.pickImage(ts[0].album?.images, 300), go: () => playTrack(ts[0]), lbl: "|&gt; lire" };
-    else if (als.length) best = alb(als[0]);
-    else best = art(ars[0]);
-    this.bestAct = best.go;
-    const g = el("div", "sgrid");
-    const b = el("div", "best");
-    b.append(el("div", "kind", "// MEILLEUR RÉSULTAT"));
-    b.lastChild.style.marginBottom = "12px";
-    b.append(this.thumb(best.img, 28, 20, best.round ? "round" : ""));
-    b.insertAdjacentHTML("beforeend", `<div class="bt glow">${esc(best.t)}</div><div class="sub">${best.k.toLowerCase()} · ${esc(best.s)}</div><button class="btn pri go">${best.lbl}</button>`);
-    b.onclick = best.go;
-    g.append(b);
-    const tl = el("div");
-    tl.append(el("div", "rh", '<span>#</span><span>TITRES</span><span></span><span class="d">DURÉE</span>'));
-    if (ts.length) ts.slice(0, 6).forEach((t, i) => tl.append(this.trackRow(t, i, () => playTrack(t), true)));
-    else tl.append(el("div", "none", "aucun titre."));
-    g.append(tl);
-    p.append(g);
-    if (als.length) {
-      p.append(el("h4", "", "// ALBUMS"));
-      const cs = el("div", "cards");
-      als.forEach((al) => cs.append(this.albumCard(al)));
-      p.append(cs);
-    }
-    if (ars.length) {
-      p.append(el("h4", "", "// ARTISTES"));
-      const as = el("div", "cards");
-      ars.forEach((a) => as.append(this.artistCard(a)));
-      p.append(as);
-    }
-    v.append(p);
-    this.markRows();
   }
 
   // ----- panneau latéral : playlists (la file elle-même : voir ascii-queue.js) -----
@@ -1101,14 +836,10 @@ export class AsciiTheme {
   renderVol() {
     if (!this.built) return;
     const v = this.$("vol");
-    const lvl = Math.round(this.vol / 10);
-    v.innerHTML = "vol [";
-    for (let i = 1; i <= 10; i++) {
-      const b = el("i", i <= lvl ? "on" : "", i <= lvl ? "■" : "□");
-      b.onclick = () => this.a.setVolume((i === lvl ? i - 1 : i) * 10);
-      v.append(b);
-    }
-    v.insertAdjacentHTML("beforeend", `] ${String(this.vol | 0).padStart(3, " ")}%`);
+    const lvl = this.vol / 10;
+    let h = `<span class="vm" title="${this.vol > 0 ? "Couper le son" : "Remettre le son"}">vol</span> [`;
+    for (let i = 1; i <= 10; i++) h += i <= lvl ? '<i class="on">■</i>' : i - lvl <= 0.5 ? '<i class="on hf">■</i>' : "<i>□</i>";
+    v.innerHTML = `${h}] <span class="vp">${String(this.vol | 0).padStart(3, " ")}%</span>`;
   }
 
   // ----- commandes -----
@@ -1224,16 +955,20 @@ export class AsciiTheme {
     bar.addEventListener("dblclick", (e) => e.target === bar && this.a.window("max"));
     $("logo").onmouseenter = () => this.scramble($("wm"), "OPALE");
     $("logo").onclick = $("log").onclick = () => this.view !== "play" && this.show("play");
-    $("track").onclick = (e) => {
-      const d = this.state?.duration;
-      if (!d) return;
-      const r = e.currentTarget.getBoundingClientRect();
-      this.a.seek((d * (e.clientX - r.left)) / r.width);
+    this.wireSeek();
+    this.wireVolume();
+    this.wireFull();
+    this.wireMenuCtx();
+    $("mFull").onclick = () => {
+      this.closeMenu();
+      this.toggleFull();
     };
-    $("vol").onwheel = (e) => {
+    // bouton « précédent » de la souris
+    addEventListener("mouseup", (e) => {
+      if (e.button !== 3 || !this.active || !this.hist.length) return;
       e.preventDefault();
-      this.a.setVolume(Math.max(0, Math.min(100, Math.round(this.vol / 10) * 10 + (e.deltaY < 0 ? 10 : -10))));
-    };
+      this.back();
+    });
     this.sr.querySelectorAll(".tab").forEach(
       (t) =>
         (t.onclick = () => {
@@ -1246,8 +981,17 @@ export class AsciiTheme {
     sq.onfocus = () => this.view !== "search" && this.show("search");
     sq.oninput = () => this.show("search");
     sq.onkeydown = (e) => {
+      const go = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[e.key];
+      if (go && !e.ctrlKey && !e.shiftKey && this.navMove(...go)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Enter") {
         e.preventDefault();
+        if (this.navEnter(e.ctrlKey)) {
+          if (!e.ctrlKey) sq.blur();
+          return;
+        }
         clearTimeout(this.searchTimer);
         const raw = sq.value.trim();
         if (!raw) return;
@@ -1257,7 +1001,7 @@ export class AsciiTheme {
         else this.runSearch(raw).then(go);
       }
     };
-    sq.addEventListener("input", () => (this.bestAct = null));
+    sq.addEventListener("input", () => ((this.bestAct = null), (this.nav = null)));
 
     addEventListener("keydown", (e) => {
       if (!this.active) return;
@@ -1275,6 +1019,15 @@ export class AsciiTheme {
         if (e.key === "Escape") this.closeExport();
         return; // fenêtre d'export ouverte : le clavier ne pilote pas la lecture
       }
+      if (e.key === "F11" && typing) {
+        e.preventDefault();
+        this.toggleFull();
+        return;
+      }
+      if (e.key === "Escape" && this.menuEl) {
+        this.closeMenuCtx();
+        return;
+      }
       if (e.key === "Escape" && this.pickEl) {
         this.closePicker();
         return;
@@ -1287,6 +1040,7 @@ export class AsciiTheme {
         if (typing) t.blur();
         if (this.view === "search") sq.value = "";
         if (this.view !== "play") this.back();
+        else if (this.full) this.toggleFull();
         return;
       }
       if (typing) return;
@@ -1298,11 +1052,15 @@ export class AsciiTheme {
       else if (e.key === "ArrowLeft") $("bPrev").click();
       else if (e.key === "ArrowUp") {
         e.preventDefault();
-        this.a.setVolume(Math.min(100, Math.round(this.vol / 10) * 10 + 10));
+        this.nudgeVolume(5);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        this.a.setVolume(Math.max(0, Math.round(this.vol / 10) * 10 - 10));
+        this.nudgeVolume(-5);
       } else if (!e.ctrlKey && !e.altKey && k === "l") this.a.toggleLyrics();
+      else if (e.key === "F11" || (!e.ctrlKey && !e.altKey && k === "f")) {
+        e.preventDefault();
+        this.toggleFull();
+      }
       else if (e.key === "/") {
         e.preventDefault();
         sq.focus();
@@ -1321,3 +1079,7 @@ export class AsciiTheme {
 installMore(AsciiTheme, { el, esc, pad2, idOf, likedCover, MONO, DJ_CARD });
 // La file (déplacer, retirer, déjà joués) et « ajouter à une playlist » : voir ascii-queue.js.
 installQueue(AsciiTheme, { el, esc, pad2, fmt, T });
+// Pages album / playlist / artiste et résultats de recherche : voir ascii-pages.js.
+installPages(AsciiTheme, { el, esc, pad2, fmt, total, norm, idOf, yearOf, followers, likedCover, loadImg, T, MONO });
+// Barre de lecture, volume, plein écran, clic droit, écran vide : voir ascii-play.js.
+installPlay(AsciiTheme, { el, esc, fmt, idOf });

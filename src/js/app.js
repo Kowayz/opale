@@ -151,6 +151,12 @@ $("toast").addEventListener("click", () => ($("toast").hidden = true));
 /** Le message se place au milieu du lecteur, juste au-dessus du dock (et pas au milieu de toute la fenêtre). */
 function placeToast() {
   const t = $("toast");
+  // Thème ASCII : l'interface Verre est masquée, donc sans dimensions. On se cale sur la fenêtre, au-dessus de sa barre.
+  if (document.body.classList.contains("theme-ascii")) {
+    t.style.left = "50%";
+    t.style.bottom = "112px";
+    return;
+  }
   const dock = $("dock");
   const onDock = !dock.hidden && !$("app").hidden;
   const anchor = onDock ? dock : !$("app").hidden ? document.querySelector(".stage") : document.body;
@@ -228,6 +234,7 @@ async function setFullscreen(on) {
     return;
   }
   document.body.classList.toggle("fullscreen", on);
+  ascii?.onFullscreen(on);
   $("fs-icon").setAttribute("href", on ? "#i-shrink" : "#i-expand");
   $("fs-btn").title = on ? "Quitter le plein écran (Échap)" : "Plein écran ambiance (F)";
   wakeAmbient();
@@ -331,6 +338,7 @@ let bootTimer;
 function setBootCaption(text) {
   const c = $("boot-caption");
   if (c.textContent === text) return;
+  ascii.onBoot(text);
   c.classList.add("swap");
   setTimeout(() => {
     c.textContent = text;
@@ -362,6 +370,7 @@ function finishBoot({ instant = false } = {}) {
   clearTimeout(bootTimer);
   const boot = $("boot");
   document.body.classList.remove("booting");
+  ascii?.onBoot(null);
   if (instant) return void (boot.hidden = true);
   boot.classList.add("leaving");
   setTimeout(() => (boot.hidden = true), 700);
@@ -2207,6 +2216,42 @@ const forYou = new ForYou({
       notifyError(e, "Le Radar n'a pas pu démarrer");
     }
   },
+  // Radar lancé depuis une page ou un titre : { type: "artist" | "album" | "playlist" | "liked" | "track", id, name, tracks }.
+  onStartRadarFrom: async ({ type, id, name, tracks = [] }) => {
+    if (!requirePlayer()) return;
+    S.engine.activate();
+    try {
+      // Les artistes qui comptent : combien de titres chacun a ici.
+      const count = new Map();
+      for (const t of tracks) for (const [i, a] of (t.artistList ?? []).entries()) if (a.name) count.set(a.name, (count.get(a.name) ?? 0) + (i ? 0.4 : 1));
+      const artists = [...count].sort((x, y) => y[1] - x[1]).map(([n]) => n);
+      const lead = type === "artist" ? name : artists[0];
+      if (!lead) throw new Error("Aucun artiste reconnu ici.");
+      if (type === "playlist" || type === "liked") {
+        const top = artists.slice(0, 9);
+        toast(`Radar : l'esprit de « ${name} »`, 4000, { detail: `En partant de ${top.slice(0, 3).join(", ")}…`, icon: "sparkle" });
+        await radar.start([], {
+          seedArtists: top.map((n, i) => ({ name: n, w: Math.max(1.1, 2.6 - i * 0.18) })),
+          anchors: top.slice(0, 6),
+          vibe: `dans l'esprit de la playlist « ${name} »`,
+          direction: { id: `pl:${id}`, label: name },
+          wide: true,
+          favor: tracks.map((t) => t.uri),
+        });
+      } else {
+        toast(`Radar autour de ${lead}`, 4000, { detail: type === "track" || type === "album" ? `Dans l'esprit de « ${name} ».` : "Ses sons, et ceux qui lui ressemblent.", icon: "sparkle" });
+        await radar.startFrom(lead);
+      }
+      if (albumPage.isOpen) albumPage.close();
+      if (searchPage.isOpen) closeSearch();
+      S.engine.pollSoon();
+      scheduleQueueRefresh(1200);
+    } catch (e) {
+      notifyError(e, "Le Radar n'a pas pu démarrer d'ici");
+    }
+  },
+  // Artistes du même coin (d'après Deezer) : [{ name, pic }].
+  relatedArtists: (name) => radar.relatedArtists(name),
   aiReady: () => S.aiReady,
   onRadarRequest: async (text) => {
     if (!requirePlayer()) return;
@@ -2778,6 +2823,7 @@ const ascii = new AsciiTheme({
       notifyError(e, "Pas pu ajouter à la file");
     }
   },
+  fullscreen: { toggle: toggleFullscreen },
   window: (kind) => (kind === "min" ? appWindow.minimize() : kind === "max" ? appWindow.toggleMaximize() : appWindow.close()),
   startDragging: () => appWindow.startDragging().catch(() => {}),
   // File : déplacer, retirer, « lire ensuite » (mêmes règles que la file du thème Verre).

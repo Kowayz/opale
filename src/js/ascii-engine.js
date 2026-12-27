@@ -5,6 +5,8 @@
 //   .setPlaying(bool)        anime ou calme la scène
 //   .glitch() .pulse()       décroche RGB ponctuel / coup de tempo
 //   .setTempo(bpm) .setBackground(on) .thumb(image, cols, rows)
+//   .ambient(image | null)  prête au décor les couleurs d'une autre pochette (page album, playlist, artiste)
+//   .cells(image, cols, rows) .atlas()  de quoi dessiner une autre scène avec les mêmes glyphes (voir ascii-scene.js)
 //   .start() .stop()
 
 /** opts = { canvas, slot, logo, tagBR, root (élément qui porte les variables --acc…), fontFamily } */
@@ -13,10 +15,11 @@ let running = false;
 const RAMP = " .·:;-=+*x%#&$@";                 // densité croissante
 const SCR  = "01$#@%&/\\?<>[]{}=+*WM8";          // glyphes de brouillage / pluie
 const GLY  = RAMP + SCR;
-const CW = 5, CH = 7;                            // cellule pochette (px CSS)
-const BW = 11, BH = 15;                          // cellule du fond
+const TW = 5, TH = 7;                            // cellule d'une miniature (px CSS)
+let CW = 5, CH = 7;                              // cellule de la pochette : grandit avec elle (même nombre de glyphes en très grand)
+let BW = 11, BH = 15;                            // cellule du fond
 let bgMode = 1;                                  // 1 = fond vivant, 0 = noir pur
-const GW = 6, GH = 9, GSTRIP = 234;              // cellule et hauteur de la prairie
+let GW = 6, GH = 9; const GSTRIP = 234;          // cellule et hauteur de la prairie
 const GG = "|()/\\'`,\".:;%#*o";                  // brins : | ( ) / \  pointes : ' ` , "  sol : . : ; % #  fleurs : * o
 let atlasG, grL, grX, tmpC, tmpX;
 let bpm = 110, beatPh = 0, kick = 0, bar = 0; const rings = [];   // pulsation
@@ -52,8 +55,8 @@ function mkAtlas(cw, ch, px, wgt, chars = GLY){
   for (let i=0;i<chars.length;i++) a.fillText(chars[i], i*w + w/2, h/2 + .5);
   c.cw = w; c.ch = h; return c;
 }
-let atlasB, bgL, bgX, pal, palX, palT, palTX;
-function buildAtlas(){ atlas = mkAtlas(CW, CH, 7.6, 700); atlasB = mkAtlas(BW, BH, 13, 400); atlasG = mkAtlas(GW, GH, 10.5, 700, GG); }
+let atlasC, atlasB, bgL, bgX, pal, palX, palT, palTX;
+function buildAtlas(){ atlas = mkAtlas(TW, TH, 7.6, 700); CW = CH = 0; atlasB = mkAtlas(BW, BH, 13, 400); atlasG = mkAtlas(GW, GH, 10.5, 700, GG); }
 
 /* ── grille de la pochette ── */
 let grid = null;      // {cols,rows,lum,noise,rgb,x,y,w,h}
@@ -85,7 +88,22 @@ function tone(p, n){
   return lum;
 }
 
+/* Couleur qui domine une image (les teintes vives comptent plus), ou null si elle est toute grise. */
+function dominant(p, n){
+  let hr=0,hg=0,hb=0,hw=0;
+  for (let i=0;i<n;i++){
+    const r=p[i*4], g=p[i*4+1], b=p[i*4+2], mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+    const sat = mx ? (mx-mn)/mx : 0, wgt = sat*sat*(mx/255);
+    hr+=r*wgt; hg+=g*wgt; hb+=b*wgt; hw+=wgt;
+  }
+  return hw > n*.002 ? [hr/hw, hg/hw, hb/hw] : null;
+}
+
 function buildGrid(image){
+  { // au-delà de ~500 px, ce sont les glyphes qui grandissent, pas leur nombre : une très grande pochette ne coûte pas plus cher
+    const s = Math.max(1, rect.w/510), w = Math.round(TW*s*DPR)/DPR, h = Math.round(TH*s*DPR)/DPR;
+    if (w !== CW || h !== CH){ CW = w; CH = h; atlasC = mkAtlas(CW, CH, 7.6*s, 700); }
+  }
   const cols = Math.max(8, Math.floor(rect.w/CW)), rows = Math.max(8, Math.floor(rect.h/CH));
   if (!colC){ colC = document.createElement('canvas'); colX = colC.getContext('2d', {willReadFrequently:true}); }
   colC.width = cols; colC.height = rows;
@@ -96,14 +114,8 @@ function buildGrid(image){
   colX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
   const d = colX.getImageData(0,0,cols,rows), p = d.data, n = cols*rows;
   const noise = new Float32Array(n);
-  let hr=0,hg=0,hb=0,hw=0;
-  for (let i=0;i<n;i++){
-    const r=p[i*4], g=p[i*4+1], b=p[i*4+2];
-    const mx=Math.max(r,g,b), mn=Math.min(r,g,b);
-    noise[i] = (hash(i,7)%1000)/1000;
-    const sat = mx ? (mx-mn)/mx : 0, wgt = sat*sat*(mx/255);
-    hr+=r*wgt; hg+=g*wgt; hb+=b*wgt; hw+=wgt;
-  }
+  for (let i=0;i<n;i++) noise[i] = (hash(i,7)%1000)/1000;
+  const dom = dominant(p, n);
   const lum = tone(p, n);
   colX.putImageData(d,0,0);
   // image fantôme : la vraie pochette, très atténuée, glissée derrière les glyphes (on la reconnaît mieux)
@@ -114,22 +126,32 @@ function buildGrid(image){
     const gd = ghostX.getImageData(0,0,ghost.width,ghost.height); softenHi(gd.data); ghostX.putImageData(gd,0,0);
   }
   // palette 8×8 de la pochette → teinte du fond vivant (fondu progressif vers palT)
-  if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
-             palT = document.createElement('canvas'); palT.width = palT.height = 8; palTX = palT.getContext('2d'); }
-  palTX.filter = 'saturate(1.7) brightness(1.25)'; palTX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, 8, 8); palTX.filter = 'none';
-  if (hw > n*0.002) setAccent(hr/hw, hg/hw, hb/hw);
-  layer.width = Math.round(cols*CW*DPR); layer.height = Math.round(rows*CH*DPR);
+  if (!ambOn) paintPal(image);
+  if (dom) setAccent(...dom);
+  layer.width = cols*atlasC.cw; layer.height = rows*atlasC.ch;
   grid = {cols, rows, lum, noise, rgb:p}; forceCv = true;
 }
 
-function setAccent(r,g,b){
+/* palette 8×8 d'une image → teinte du décor (le fondu vers elle se fait dans la boucle) */
+function paintPal(image){
+  if (!pal){ pal = document.createElement('canvas'); pal.width = pal.height = 8; palX = pal.getContext('2d');
+             palT = document.createElement('canvas'); palT.width = palT.height = 8; palTX = palT.getContext('2d'); }
+  const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height, s = Math.min(iw,ih);
+  palTX.filter = 'saturate(1.7) brightness(1.25)'; palTX.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, 8, 8); palTX.filter = 'none';
+}
+let ambOn = false, sceneT = null, sceneA = null;    // décor prêté à une page : couleur visée, couleur affichée
+
+function accentOf(r,g,b){
   // garde la teinte, impose saturation/clarté pour rester lisible sur noir
   const mx=Math.max(r,g,b), mn=Math.min(r,g,b); let h=0; const d=mx-mn||1;
   if (mx===r) h=((g-b)/d)%6; else if (mx===g) h=(b-r)/d+2; else h=(r-g)/d+4;
-  h = (h*60+360)%360; accH = Math.round(h);
+  h = (h*60+360)%360;
   const s=.92, l=.68, c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2;
   const t = h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];
-  acc = t.map(v => Math.round((v+m)*255));
+  return {rgb: t.map(v => Math.round((v+m)*255)), h};
+}
+function setAccent(r,g,b){
+  const a = accentOf(r,g,b), h = a.h; acc = a.rgb; accH = Math.round(h);
   const st = opts.root.style;
   st.setProperty('--acc', `rgb(${acc})`); st.setProperty('--acc-rgb', acc.join(','));
   st.setProperty('--acc2', `hsl(${(h+55)%360} 95% 72%)`); st.setProperty('--acc3', `hsl(${(h+305)%360} 95% 70%)`);   // teintes voisines : reflets d'opale
@@ -159,6 +181,8 @@ function buildRain(){
 function resize(){
   DPR = Math.min(window.devicePixelRatio||1, 2);
   W = innerWidth; H = innerHeight;
+  // cellules calées sur les pixels de l'écran : à 125 % ou 150 %, glyphes et couleurs restent bien l'un sur l'autre
+  const snap = v => Math.round(v*DPR)/DPR; BW = snap(11); BH = snap(15); GW = snap(6); GH = snap(9);
   cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
   if (!layer){ layer = document.createElement('canvas'); lctx = layer.getContext('2d'); }
   if (!bgL){ bgL = document.createElement('canvas'); bgX = bgL.getContext('2d'); }
@@ -221,7 +245,7 @@ function drawGrass(t, cxC, cyC, palRect){
   }
   grX.globalAlpha = 1; grX.globalCompositeOperation = 'source-in'; grX.imageSmoothingEnabled = true;
   grX.drawImage(pal, palRect[0]*DPR, (palRect[1]-top)*DPR, palRect[2]*DPR, palRect[3]*DPR);
-  grX.globalCompositeOperation = 'source-atop'; grX.fillStyle = `rgba(${acc},.42)`; grX.fillRect(0,0,grL.width,grL.height);   // garantit une herbe colorée même si la pochette est sombre
+  grX.globalCompositeOperation = 'source-atop'; grX.fillStyle = `rgba(${(sceneA || acc).map(v => v|0)},.42)`; grX.fillRect(0,0,grL.width,grL.height);   // garantit une herbe colorée même si la pochette est sombre
   return top;
 }
 function measure(force){
@@ -233,16 +257,18 @@ function measure(force){
 }
 
 /* ── boucle ── */
+let cost = 8, ease = 0, easeT = 0;       // temps passé par image (ms) → cadence des calques allégée sur un PC à la peine (0 à 2)
 let last = 0, tick = 0, glitchT = 0, nextGlitch = 6;
 function frame(now){
   if (!running) return;
   requestAnimationFrame(frame);
   if (document.hidden || now-last < 31) return;
+  const c0 = performance.now();
   const dt = Math.min(.08, (now-last)/1000); last = now; const t = now/1000; tick = (t*7)|0;
   energy += ((live ? Math.min(1.25, .3 + loud*2.2) : playing ? 1 : .12)-energy)*Math.min(1,dt*2.5);
   measure(false);
   fpsA += (1/dt - fpsA)*.05; frameNo++;
-  doBg = frameNo%3 === 0 || !nBg; doGr = frameNo%2 === 0 || !nGr;
+  doBg = frameNo%(3+ease*2) === 0 || !nBg; doGr = frameNo%(2+ease) === 0 || !nGr;
   if (logoEl) logoEl.style.setProperty('--k', kick.toFixed(2));          // le logo bat sur le temps
   // son réel capté : les bandes suivent la musique, la pulsation vient des vraies basses (voir setAudio)
   live = audOn && !!aud && now - audT < 500 && aud.l > 3;
@@ -257,7 +283,8 @@ function frame(now){
   ctx.setTransform(DPR,0,0,DPR,0,0);
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
   ctx.fillStyle = '#050308'; ctx.fillRect(0,0,W,H);
-  const A = acc.join(',');
+  { const goal = sceneT || acc; if (!sceneA) sceneA = goal.slice(); for (let i=0;i<3;i++) sceneA[i] += (goal[i]-sceneA[i])*Math.min(1,dt*2.2); }
+  const A = sceneA.map(v => v|0).join(',');
 
   /* fond vivant : nappe de couleur + champ de glyphes qui s'écoule, teintés par la pochette */
   if (pal){ palX.globalAlpha = .07; palX.drawImage(palT,0,0); }
@@ -365,7 +392,7 @@ function frame(now){
 
   /* pochette en glyphes */
   if (grid && rect.w > 20){
-    const {cols,rows,lum,noise} = grid, aw = atlas.cw, ah = atlas.ch, RN = RAMP.length;
+    const {cols,rows,lum,noise} = grid, aw = atlasC.cw, ah = atlasC.ch, RN = RAMP.length;
     const mx = (mouse.x-rect.x)/CW, my = (mouse.y-rect.y)/CH, R = 8;
     // relief : les zones claires se décalent plus que les sombres selon le curseur (faux 3D)
     const tgx = (lit ? Math.max(-1, Math.min(1, (mouse.x-cxC)/(rect.w*.9))) : 0) + Math.sin(t*.45)*.25;
@@ -373,7 +400,7 @@ function frame(now){
     tiltX += (tgx-tiltX)*Math.min(1,dt*4); tiltY += (tgy-tiltY)*Math.min(1,dt*4);
     const p3x = -tiltX*8*DPR, p3y = -tiltY*6*DPR, beat = 1 + kick*.17;
     const ph = tr.phase, p = tr.p;
-    doCv = frameNo%2 === 0 || forceCv || !!ph || glitchT > 0 || (Math.abs(mouse.x-cxC) < rect.w*.75 && Math.abs(mouse.y-cyC) < rect.h*.75);
+    doCv = frameNo%(2+ease) === 0 || forceCv || !!ph || glitchT > 0 || (Math.abs(mouse.x-cxC) < rect.w*.75 && Math.abs(mouse.y-cyC) < rect.h*.75);
     if (doCv){ forceCv = false; front.length = 0; nCv = 0;
     lctx.setTransform(1,0,0,1,0,0); lctx.globalCompositeOperation='source-over'; lctx.clearRect(0,0,layer.width,layer.height);
     for (let y=0;y<rows;y++){
@@ -394,7 +421,7 @@ function frame(now){
         if (dd < R*R){ const s = 1-Math.sqrt(dd)/R; gi += (s*5)|0; if (s>.35 && hash(i,tick*3)%100 < s*60) gi = RN + hash(i,tick*3)%SCR.length; else if (gi>=RN) gi = RN-1; }
         else if (gi >= RN) gi = RN-1;
         if (gi <= 0) continue; nCv++;
-        lctx.drawImage(atlas, gi*aw, 0, aw, ah, x*aw + (((l0-.4)*p3x)|0), y*ah + (((l0-.4)*p3y)|0), aw, ah);
+        lctx.drawImage(atlasC, gi*aw, 0, aw, ah, x*aw + (((l0-.4)*p3x)|0), y*ah + (((l0-.4)*p3y)|0), aw, ah);
       }
     }
     // teinte : la couleur de la pochette est plaquée sur les glyphes
@@ -448,7 +475,7 @@ function frame(now){
     } else { ctx.globalAlpha = gA; ctx.drawImage(layer, ox, oy, dw, dh); }
     ctx.globalAlpha = 1;
     // front d'apparition en blanc
-    for (let k=0;k<front.length;k+=3) ctx.drawImage(atlas, front[k+2]*aw, 0, aw, ah, ox+front[k]*CW, oy+front[k+1]*CH, CW, CH);
+    for (let k=0;k<front.length;k+=3) ctx.drawImage(atlasC, front[k+2]*aw, 0, aw, ah, ox+front[k]*CW, oy+front[k+1]*CH, CW, CH);
     ctx.globalCompositeOperation = 'source-over';
   }
 
@@ -464,15 +491,20 @@ function frame(now){
     }
   }
   statT -= dt; if (statT < 0){ statT = .5; const tb = opts.tagBR; if (tb && grid) tb.textContent = `${grid.cols}×${grid.rows} · ${nBg+nGr+nCv} glyphes à l'écran · ${Math.round(fpsA)} ips${live ? ' · ♪ son réel' : ''}`; }
+  if (opts.onFrame) opts.onFrame(now, kick);                               // les scènes des pages suivent la même cadence
+  // trop lent depuis un moment : décor et prairie redessinés moins souvent ; on y revient quand ça va mieux
+  cost += (performance.now()-c0 - cost)*.04; easeT += dt;
+  if (easeT > 2.5){ easeT = 0; if (cost > 19 && ease < 2) ease++; else if (cost < 9 && ease > 0) ease--; }
 }
 
-let onSwap = null;
+let onSwap = null, coverSeq = 0;
 function loadSource(s, cb){
   if (typeof s !== 'string') return cb(s);
   const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => cb(im); im.onerror = () => {}; im.src = s;
 }
 const api = {
-  setCover(s, swap){ loadSource(s, im => {
+  setCover(s, swap){ const sq = ++coverSeq; loadSource(s, im => {
+    if (sq !== coverSeq) return;                          // une autre pochette a été demandée entre-temps
     pendingSrc = im; onSwap = swap || null;
     if (!src){ src = im; pendingSrc = null; onSwap && onSwap(); measure(true); buildGrid(src); tr = {phase:'in', p:0}; }
     else { shed(); tr = {phase:'out', p:0}; }
@@ -527,10 +559,37 @@ const api = {
   scene(){ return cv; },                      // la scène en cours (fond, pochette, prairie), pour une capture
   source(){ return src; },
   accent(){ return acc.slice(); },
+  level(){ return live ? Math.min(1, loud) : -1; },   // niveau du son capté (0 à 1), -1 si rien n'est capté
+  beat(){ return kick; },
+  busy(){ return ease; },                     // 0 = tout va bien · 1, 2 = PC à la peine, décor allégé
+  mouse(){ return mouse; },
+  /* Couleurs d'une image, prêtes pour le CSS : { rgb, h } (même règle que l'accent du lecteur), ou null si elle est grise. */
+  tint(image){
+    const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', {willReadFrequently:true});
+    const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height, s = Math.min(iw,ih);
+    x.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, 24, 24);
+    const d = dominant(x.getImageData(0,0,24,24).data, 576);
+    return d ? accentOf(...d) : null;
+  },
+  /* Le décor prend les couleurs d'une page ouverte ; null : il revient à celles du titre en cours. */
+  ambient(image){
+    ambOn = !!image;
+    if (image){ paintPal(image); const a = this.tint(image); sceneT = a ? a.rgb : null; }
+    else { sceneT = null; if (src) paintPal(src); }
+  },
+  /* Une image réduite à une cellule par glyphe : densité et couleur de chacune. */
+  cells(image, cols, rows){
+    const c = document.createElement('canvas'); c.width = cols; c.height = rows; const x = c.getContext('2d', {willReadFrequently:true});
+    const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height, s = Math.min(iw,ih);
+    x.fillStyle = '#000'; x.fillRect(0,0,cols,rows); x.imageSmoothingQuality = 'high'; x.drawImage(image, (iw-s)/2, (ih-s)/2, s, s, 0, 0, cols, rows);
+    const d = x.getImageData(0,0,cols,rows), lum = tone(d.data, cols*rows); x.putImageData(d,0,0);
+    return {canvas: c, lum, rgb: d.data, cols, rows};
+  },
+  atlas(){ return {canvas: atlas, w: atlas.cw, h: atlas.ch, ramp: RAMP.length, scr: SCR.length, chars: GLY}; },
   /* Pochette en glyphes, en grand, pour l'export : image fixe (ni lentille ni pulsation), plus fine que l'écran. */
   still({cols = 110, px = 3, mix: m = mix} = {}){
     if (!src) return null;
-    const rows = Math.max(8, Math.round(cols*CW/CH)), cw = CW*px, ch = CH*px, Wd = cols*cw, Hd = rows*ch;
+    const rows = Math.max(8, Math.round(cols*TW/TH)), cw = TW*px, ch = TH*px, Wd = cols*cw, Hd = rows*ch;
     const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, sq = Math.min(iw,ih), sx0 = (iw-sq)/2, sy0 = (ih-sq)/2;
     const sc = document.createElement('canvas'); sc.width = cols; sc.height = rows; const sx = sc.getContext('2d', {willReadFrequently:true});
     sx.fillStyle = '#000'; sx.fillRect(0,0,cols,rows); sx.imageSmoothingQuality = 'high'; sx.drawImage(src, sx0, sy0, sq, sq, 0, 0, cols, rows);

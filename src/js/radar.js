@@ -57,6 +57,7 @@ const DECAY = 0.85; // à chaque nouveau paquet, les anciennes pistes pèsent un
 
 const radioCache = new Map(); // artiste → titres de sa radio Deezer (partagé entre les sessions)
 const picCache = new Map(); // artiste → photo (promesse)
+const nearCache = new Map(); // artiste → artistes proches
 const radioIds = new Map(); // artiste → identifiant Deezer (pour son genre)
 const trackInfo = new Map(); // titre → fiche Deezer (popularité, durée, artistes en featuring)
 const norm = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
@@ -183,6 +184,22 @@ export class RadarStation {
       styleFrom: [{ id: a.id, w: 2 }],
       seedArtists: [{ name: a.name, w: 2.5 }, ...seeds.slice(0, 6).map((s) => ({ name: s.name, w: 0.7 }))],
     });
+  }
+
+  /** Artistes proches, avec photo (page artiste) : gardés en mémoire. */
+  relatedArtists(name) {
+    const k = norm(name);
+    if (!nearCache.has(k)) {
+      const job = (async () => {
+        const a = (await deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=1`))?.data?.[0];
+        if (!a || norm(a.name) !== k) return []; // un homonyme approximatif donnerait n'importe quoi
+        const rel = await deezer(`/artist/${a.id}/related?limit=16`);
+        return (rel?.data ?? []).map((r) => ({ name: r.name, pic: /\/artist\/\//.test(r.picture_medium ?? "") ? "" : r.picture_medium ?? "" }));
+      })();
+      nearCache.set(k, job);
+      job.catch(() => nearCache.delete(k));
+    }
+    return nearCache.get(k);
   }
 
   /** Graine (artiste de départ) : ajoutée ou renforcée. */

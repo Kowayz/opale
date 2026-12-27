@@ -734,7 +734,7 @@ export function installMore(Theme, u) {
         art.append(this.thumb(sharp(a.img), 22, 16), el("span", "ctag", `#${i + 1}`));
         c.append(art, el("div", "ct", esc(a.name ?? "")), el("div", "cs", `${esc(a.artist ?? "")}`), el("div", "cs", plays(a.count)));
         c.title = "Ouvrir l'album";
-        c.onclick = () => this.show("coll", { type: "album", id: idOf(a.id), name: a.name });
+        c.onclick = () => this.show("coll", { type: "album", id: idOf(a.id), name: a.name, img: a.img });
         cs.append(c);
       });
       left.append(cs);
@@ -944,6 +944,21 @@ export function installMore(Theme, u) {
     const name = (glass("#account-name")?.textContent ?? "").trim().split(" ")[0];
     p.append(el("div", "hello", `<b class="glow">${esc(greeting())}${name ? `, ${esc(name.toLowerCase())}` : ""}</b><span>tape pour chercher · <b>entrée</b> lance le meilleur résultat · <b>échap</b> ferme</span>`));
 
+    const recq = this.recentSearches();
+    if (recq.length) {
+      const line = el("div", "recq");
+      recq.forEach((q) => {
+        const b = el("button", "", esc(q));
+        b.title = `Rechercher « ${q} »`;
+        b.onclick = () => {
+          this.$("sq").value = q;
+          this.show("search");
+        };
+        line.append(b);
+      });
+      p.append(line);
+    }
+
     this.radarEl = null;
     if (fy?.h?.radar) p.append(this.radarBlock(fy));
 
@@ -1029,7 +1044,7 @@ export function installMore(Theme, u) {
       c.append(this.thumb(a.img, 26, 19));
       c.insertAdjacentHTML("beforeend", `<div class="ct">${esc(a.name)}</div><div class="cs">${esc(sub)}</div>`);
       c.title = a.artist ? `${a.name} — ${a.artist}` : a.name;
-      c.onclick = () => this.show("coll", { type: "album", id: idOf(a.uri), name: a.name });
+      c.onclick = () => this.show("coll", { type: "album", id: idOf(a.uri), name: a.name, img: a.img });
       return c;
     };
     if (d.releases?.length) parts.push(this.shelf("nouveautés de tes artistes", "", d.releases.map((r) => albumCard(r, `${since(r.date)} · ${r.type === "single" ? "single" : "album"} · ${r.artist ?? ""}`))));
@@ -1099,7 +1114,7 @@ export function installMore(Theme, u) {
   // Le Radar : un vortex de milliers de petits glyphes (une galaxie vue en perspective, balayée par un
   // faisceau, avec un cœur « opale »), et dessous les caps : une carte ronde par idée de mix (rap fr,
   // latino, r&b…), à l'effigie de ton artiste du coin. Viser une carte « accorde » le vortex sur elle.
-  const SCN = { cw: 4.5, ch: 6.8, data: "01+*=<>/\\#%$&@?:;xo", fps: 45 };
+  const SCN = { cw: 4.5, ch: 6.8, data: "01+*=<>/\\#%$&@?:;xo", fps: 28 };
   const hash2 = (x, y) => {
     let h = (x * 374761393 + y * 668265263) | 0;
     h = (h ^ (h >>> 13)) * 1274126177;
@@ -1386,7 +1401,7 @@ export function installMore(Theme, u) {
     const fx = this.radarFx;
     if (!b?.isConnected || !fx) return;
     const cv = b.querySelector(".rdr");
-    if (!cv.offsetParent || now - fx.at < SCN.fps) return;
+    if (!cv.offsetParent || now - fx.at < (this.eng.busy() ? 70 : SCN.fps)) return;
     const dt = Math.min(0.1, (now - (fx.at || now)) / 1000);
     fx.at = now;
     const W = cv.clientWidth;
@@ -1583,7 +1598,6 @@ export function installMore(Theme, u) {
 
   P.tickMore = function () {
     this.drawOrb();
-    if (this.view === "search" && this.radarEl?.isConnected) this.drawRadar();
     if (this.view === "stats" && this.statBig?.done) this.drawBig();
     if (this.$("thw").classList.contains("open")) this.renderMenuState();
   };
