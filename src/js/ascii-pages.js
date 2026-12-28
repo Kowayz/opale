@@ -66,12 +66,12 @@ export function installPages(Theme, u) {
     this.eng.ambient(null);
   };
 
-  /** Appelé par le moteur à chaque image : la scène de la page et le vortex du Radar suivent sa cadence. */
+  /** Appelé par le moteur à chaque image : la scène de la page et la forêt du Radar suivent sa cadence. */
   P.onFrame = function (now, kick) {
     if (this.view !== "coll" && this.view !== "search") return;
     const top = this.$(this.view === "coll" ? "vColl" : "vSearch").scrollTop;
     if (this.scene?.draw && this.scene.cv.isConnected && top < 380) this.scene.draw(now, kick);
-    if (this.view === "search" && this.radarEl?.isConnected && top < 480) this.drawRadar(now);
+    if (this.view === "search" && this.radarEl?.isConnected && top < 480) this.drawRadar(now, kick);
   };
 
   // ───────────────────────── lignes de titres ─────────────────────────

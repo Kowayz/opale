@@ -12,10 +12,11 @@ import { QueueOverlay } from "./queue-edit.js";
 import { AlbumPage } from "./album.js";
 import { SearchPage } from "./search.js";
 import { ForYou, resolveFresh, greeting } from "./foryou.js";
-import { RadarStation } from "./radar.js";
+import { RadarStation, newShare, setNewShare } from "./radar.js";
 import { RadarCaps } from "./directions.js";
 import { ListenStats, StatsPage } from "./stats.js";
-import { taste } from "./taste.js";
+import { taste, listenKind } from "./taste.js";
+import { mind } from "./mind.js";
 import { plIndex } from "./plindex.js";
 import { djLog } from "./djlog.js";
 import { ai } from "./ai.js";
@@ -771,6 +772,7 @@ function render(state, pb) {
       // Écoute terminée : comptée dans tes stats, et ce que ton « passer » dit de tes goûts.
       if (!S.statCounted) listenStats.record(S.statCard, S.playedMs ?? 0);
       taste.record(S.statCard, S.playedMs ?? 0, S.statDur ?? 0);
+      hearForRadar(S.statCard, S.playedMs ?? 0, S.statDur ?? 0);
       // Joué par le DJ de Spotify : on retient le son et ta réaction (signal précieux pour le Radar et Claude).
       if (S.statDJ) djLog.record(S.statCard, S.playedMs ?? 0, S.statDur ?? 0);
       prevListen = { uri: S.statCard.uri, listened: S.playedMs ?? 0, duration: S.statDur ?? 0 };
@@ -1296,6 +1298,28 @@ function historyEntry(track, state) {
 // Tes stats : comptées par Opale, en partant de l'historique de ce que tu as déjà écouté ici.
 const listenStats = new ListenStats();
 listenStats.seedFromHistory(S.history);
+// La mémoire du Radar part de ce qu'Opale sait déjà : les sons que tu viens d'écouter ne reviennent pas tout de suite.
+try {
+  mind.seed({ history: S.history, stats: listenStats.d, played: JSON.parse(localStorage.getItem("radarPlayed") || "[]") });
+  localStorage.removeItem("radarPlayed"); // remplacés par cette mémoire
+  localStorage.removeItem("radarArtists");
+} catch (e) {
+  console.warn("radar", e);
+}
+
+/** Chaque écoute (Radar ou pas) nourrit la mémoire du Radar : repos des sons, goûts par artiste. */
+function hearForRadar(card, ms, dur) {
+  const inRadar = radar.has(card.uri);
+  if (ms < 1500 && !inRadar) return; // un clic accidentel ne veut rien dire
+  let kind = listenKind(ms, dur);
+  // « Changer d'ambiance » ou « je m'en lasse » : ce n'est pas un avis sur l'artiste.
+  if (S.mutedSkip === card.uri && kind !== "full") {
+    S.mutedSkip = null;
+    if (S.mutedWeary === card.uri) return; // déjà mis au repos par le bouton
+    kind = "part";
+  }
+  mind.hear({ uri: card.uri, title: card.name, artist: card.artists?.[0]?.name }, kind, { radar: inRadar, fresh: inRadar && !radar.isFamiliar(card.uri) });
+}
 
 function pushHistory(entry) {
   if (!entry?.uri) return;
@@ -1570,6 +1594,7 @@ $("mood-more").addEventListener("click", async () => {
   if (!radar.has(uri)) return;
   burst($("mood-more"));
   toast("Noté : plus de sons dans cette ambiance", 2500, { detail: "Les prochains titres vont dans ce sens.", icon: "sparkle" });
+  mind.love(S.state.track_window.current_track.artists?.[0]?.name);
   await radar.moreLikeThis(uri);
   scheduleQueueRefresh(1500);
 });
@@ -1578,6 +1603,7 @@ $("mood-less").addEventListener("click", async () => {
   const b = $("mood-less");
   if (!radar.has(uri) || b.classList.contains("busy")) return;
   b.classList.add("busy");
+  S.mutedSkip = uri;
   toast("On change d'ambiance…", 2500, { icon: "sparkle" });
   try {
     const switched = await radar.notMyMood(uri);
@@ -1593,6 +1619,14 @@ $("mood-less").addEventListener("click", async () => {
   } finally {
     b.classList.remove("busy");
   }
+});
+$("mood-weary").addEventListener("click", () => {
+  const t = S.state?.track_window?.current_track;
+  if (!t || !radar.weary(t.uri)) return;
+  S.mutedSkip = S.mutedWeary = t.uri;
+  toast("Rangé pour trois mois", 4000, { detail: `Le Radar ne remettra pas « ${t.name} » avant un bon moment, et laisse souffler l'artiste quelques jours.`, icon: "sparkle" });
+  S.engine.next();
+  scheduleQueueRefresh(1200);
 });
 function burst(node) {
   node.classList.remove("burst");
@@ -1685,6 +1719,7 @@ $("like-btn").addEventListener("click", async () => {
       toast("Retiré des Titres likés", 2500, { detail: track.name, icon: "heart-line" });
     } else {
       radar.onLike(track.uri);
+      mind.love(track.artists?.[0]?.name);
       openLikePop(track, true);
     }
   } catch (e) {
@@ -2116,7 +2151,7 @@ function capLists() {
 
 // Les caps du Radar : directions toutes prêtes (rap fr, latino, r&b…), calées sur tes artistes.
 const caps = new RadarCaps({
-  radioFor: (name) => radar.radioFor(name),
+  radioFor: (name) => radar.radioFor(name, false, true), // en fond : le Radar passe devant
   picFor: (name) => radar.picFor(name),
   lists: () => capLists(),
   artists: () => radar.h.styleCandidates?.() ?? [],
@@ -2181,6 +2216,18 @@ const forYou = new ForYou({
     localStorage.setItem(CAP_LISTS_KEY, JSON.stringify(next));
     try { ascii?.onRadar?.(); } catch {}
     return next.includes(id);
+  },
+  radarNew: () => newShare(),
+  setRadarNew: (v) => {
+    setNewShare(v);
+    radar.share = v; // compte dès les prochains titres
+  },
+  /** Ce que le Radar a réussi cette semaine (« 62 % gardées cette semaine »), dès qu'il y a assez d'écoutes. */
+  radarProgress: () => {
+    const { week, before } = mind.progress();
+    if (week.n < 8) return "";
+    const pct = (x) => Math.round((100 * x.kept) / x.n);
+    return `${pct(week)} % gardées cette semaine${before.n >= 8 ? ` (${pct(before)} % avant)` : ""}`;
   },
   radarAnchor: () => (radar.active ? radar.anchor ?? "" : ""),
   onStartRadarCap: async (id) => {

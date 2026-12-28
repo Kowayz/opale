@@ -183,8 +183,9 @@ const TEMPLATE = `
           <div class="stat" id="stat"></div>
           <div class="acts" id="acts">
             <button class="act" id="bDjSw" title="Le DJ change de sélection" hidden>[dj · choisis pour moi]</button>
-            <button class="act" id="bMore" title="Le Radar t'emmène plus loin dans cette ambiance" hidden>[+ plus comme ça]</button>
-            <button class="act" id="bLess" title="Le Radar passe à une autre ambiance, prise dans tes écoutes" hidden>[~ changer d'ambiance]</button>
+            <button class="act" id="bMore" title="Le Radar t'emmène plus loin dans cette ambiance" hidden>[+<i> plus</i> comme ça]</button>
+            <button class="act" id="bLess" title="Le Radar passe à une autre ambiance, prise dans tes écoutes" hidden>[~<i> changer d'</i><i class="sp"> </i>ambiance]</button>
+            <button class="act" id="bWeary" title="Je m'en lasse : le Radar range ce son pour trois mois et passe au suivant, sans changer d'ambiance" hidden>[z lassé]</button>
           </div>
         </div>
       </section>
@@ -941,9 +942,10 @@ export class AsciiTheme {
     });
     djSw.onclick = () => document.getElementById("dj-switch")?.click();
     // Radar : « plus comme ça » / « changer d'ambiance » (mêmes boutons que le thème Verre).
-    mirror("mood-actions", (src) => ($("bMore").hidden = $("bLess").hidden = src.hidden));
+    mirror("mood-actions", (src) => ($("bMore").hidden = $("bLess").hidden = $("bWeary").hidden = src.hidden));
     $("bMore").onclick = () => document.getElementById("mood-more")?.click();
     $("bLess").onclick = () => document.getElementById("mood-less")?.click();
+    $("bWeary").onclick = () => document.getElementById("mood-weary")?.click();
     $("wMin").onclick = () => this.a.window("min");
     $("wMax").onclick = () => this.a.window("max");
     $("wClose").onclick = () => this.a.window("close");

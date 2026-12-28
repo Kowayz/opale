@@ -7,8 +7,10 @@
 // C'est une régression logistique entraînée en ligne (une petite mise à jour à chaque écoute).
 
 const KEY = "radarModel";
-const FEATURES = ["biais", "plusieurs sources", "dans l'ambiance", "même popularité", "durée proche", "artiste aimé", "via un featuring", "très connu", "titre de la graine", "artiste que tu connais"];
-const RATE = 0.12;
+const FEATURES = ["biais", "plusieurs sources", "dans l'ambiance", "même popularité", "durée proche", "artiste aimé", "via un featuring", "très connu", "titre de la graine", "artiste que tu connais", "voisins de tes goûts", "vu dans des playlists proches"];
+// Poids de départ de chaque indice, avant d'avoir appris quoi que ce soit de toi.
+const START = [0, 0.5, 0.4, 0.3, 0.2, 0.4, 0.2, 0, 0, 0.3, 3.4, 0.5];
+const RATE = 0.09;
 const L2 = 0.002;
 
 function load() {
@@ -17,13 +19,12 @@ function load() {
     if (d?.v === 1 && d.w?.length === FEATURES.length) return d;
     // Un indice a été ajouté depuis : on garde ce qui a déjà été appris et on complète.
     if (d?.v === 1 && d.w?.length < FEATURES.length) {
-      const start = [0.3, 0.5, 0.4, 0.3, 0.2, 0.4, 0.2, 0, 0, 0.6];
-      d.w = [...d.w, ...start.slice(d.w.length, FEATURES.length)];
+      d.w = [...d.w, ...START.slice(d.w.length, FEATURES.length)];
       return d;
     }
   } catch {}
   // Départ neutre : un son a autant de chances de plaire que non, le modèle s'ajuste ensuite.
-  return { v: 1, w: [0.3, 0.5, 0.4, 0.3, 0.2, 0.4, 0.2, 0, 0, 0.6], n: 0 };
+  return { v: 1, w: [...START], n: 0 };
 }
 
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
@@ -46,6 +47,8 @@ class Learner {
       Math.max(-1, Math.min(1, (c.logRank ?? 5.5) - 5.5)),
       c.ownTrack ? 1 : 0,
       c.known ? 1 : 0,
+      c.guess ?? 0, // −1 à 1 : ce que tes écoutes des artistes voisins laissent penser
+      Math.min(1, (c.lists ?? 0) / 3),
     ];
   }
 

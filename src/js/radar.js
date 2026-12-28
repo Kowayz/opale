@@ -1,95 +1,91 @@
 // Radar Opale : une radio de découvertes sans fin, qui apprend pendant que tu écoutes.
 //
-// Point de départ : ce que tu écoutes vraiment (tes écoutes récentes, surtout celles que tu vas au
-// bout, et tes artistes les plus likés). Pour ces « graines », on récupère leurs radios Deezer, et
-// on propose des titres que tu n'as jamais entendus (ni likés, ni dans ton historique), en priorité
-// ceux qui reviennent dans les radios de PLUSIEURS de tes graines. Chaque écoute ajuste les graines :
-// un titre écouté jusqu'au bout fait de son artiste une graine, un titre passé affaiblit les graines
-// qui l'ont amené.
+// 1. Le point de départ. Un de tes artistes sert d'ancre, tiré au sort parmi ceux que tu écoutes et que tu
+//    aimes ; celui de la dernière fois laisse son tour, pour que chaque lancement parte d'ailleurs.
+// 2. Le couloir. Une seule ambiance par séance : l'ancre et tes artistes dont la radio recoupe la sienne.
+//    Passer un titre veut dire « pas celui-là », jamais « change d'ambiance » (ça, c'est le bouton).
+// 3. La récolte. Trois façons de chercher autour de tes artistes : leurs radios Deezer (relues : elles
+//    changent à chaque fois), leurs artistes proches, et les playlists publiques où ils se retrouvent avec
+//    d'autres artistes du couloir. Quand la réserve baisse, on récolte de nouveau, ailleurs.
+// 4. Le choix. Chaque candidat reçoit une note : la chance que tu le gardes, estimée d'après tes écoutes
+//    de cet artiste, de ses voisins (mind.js) et des indices qui marchent pour toi (learn.js).
+// 5. Pas de rengaine. Trois titres sur quatre n'ont jamais été entendus (réglable). Le quatrième est un son
+//    à toi que tu n'as pas écouté depuis longtemps. Un son entendu se repose avant de pouvoir revenir.
 //
-// Une seule ambiance par session (le « couloir ») : un artiste d'ancrage (ta dernière écoute forte,
-// ou le son en cours), et seulement tes artistes dont la radio recoupe la sienne. Découvertes ET
-// titres que tu connais sont tirés de ce couloir, qui n'évolue que vers des artistes proches.
-// Environ un titre sur deux vient de tes likes (le premier aussi, pour poser l'ambiance) ; la part
-// de découvertes monte si tu les écoutes en entier, et baisse si tu les passes.
-//
-// Le Radar ne quitte jamais le couloir tout seul : passer un titre veut dire « pas celui-là », pas
-// « change d'ambiance ». Et quand il n'a plus de découverte en réserve dans l'ambiance, il remet des
-// titres phares de ses artistes (laneTrack) plutôt que d'aller piocher dans tes autres styles.
-// Changer d'ambiance, c'est le bouton « Pas mon mood ».
-//
-// - Les découvertes viennent d'abord des « radios » Deezer des artistes que tu apprécies pendant
-//   l'écoute (des titres de la même ambiance, choisis titre par titre) ; un titre présent dans
-//   plusieurs de ces radios passe en premier.
-// - On part d'artistes proches de tes goûts que tu n'as pas encore likés, et on explore aussi autour
-//   de tes artistes les plus likés (des ancres, pour ne jamais trop s'éloigner de ce que tu aimes).
-// - Un artiste proche de PLUSIEURS de tes artistes passe en priorité : c'est lui qui a le plus de
-//   chances de te plaire. Les artistes trop confidentiels passent après, et on prend surtout leurs
-//   titres les plus connus.
-// - Et ils doivent être du même style que toi : le genre de leurs albums (Deezer) est comparé à celui
-//   de tes artistes ; un artiste d'un autre style est presque toujours écarté.
-// - L'ambiance se règle en direct : « Plus comme ça » pousse le Radar vers le son en cours,
-//   « Pas mon mood » le passe et éloigne le Radar de cet artiste, de ses voisins et de son style.
-//   On peut aussi lancer le Radar à partir du son en cours (startFrom).
-// - Chaque titre écouté jusqu'au bout (ou presque) « ouvre » son artiste : ses artistes proches
-//   rejoignent la liste des pistes à explorer. Un titre liké compte beaucoup plus.
-// - Un titre passé en moins de 30 s fait baisser son artiste et ceux qui lui ressemblent.
-// - Dès qu'il reste moins de 4 découvertes devant toi, on en ajoute d'autres à la file.
-// - Un artiste n'est proposé qu'une fois par session, et un titre déjà entendu sur le Radar ne revient pas.
-// - Environ un titre sur trois vient de tes likes, choisi du côté où le Radar t'emmène : des repères
-//   au milieu des surprises. Le tout premier titre est toujours une découverte.
+// Chaque écoute compte tout de suite : un titre gardé ouvre une nouvelle piste, un titre passé fait retirer
+// de « À suivre » ce qui lui ressemble trop.
 
 import * as sp from "./api.js";
 import { cleanTitle } from "./lyrics.js";
+import { deezer } from "./deezer.js";
 import { artistGenre, cachedGenre, genreProfile, genreFit, genreName } from "./genre.js";
 import { taste, listenKind } from "./taste.js";
 import { learner } from "./learn.js";
+import { mind, songKey } from "./mind.js";
 
-const { invoke } = window.__TAURI__.core;
-const PLAYED_KEY = "radarPlayed";
-const ARTISTS_KEY = "radarArtists"; // artistes proposés lors des dernières sessions
-const KEEP = 400;
-const SKIP_MS = 30000;
+const IDS_KEY = "dzIds"; // nom d'artiste → identifiant Deezer
+const NEW_KEY = "radarNew"; // part de titres jamais entendus, en % (réglage du bloc Radar)
 // Le Radar prévoit 8 titres (affichés dans « À suivre ») mais ne les envoie à Spotify qu'un par un,
 // juste avant leur tour : la liste est longue, et un changement d'ambiance remplace ceux qui suivent.
 const AHEAD = 8;
-const DECAY = 0.85; // à chaque nouveau paquet, les anciennes pistes pèsent un peu moins : on suit la direction du moment
+const PER_ARTIST = 2; // titres d'un même artiste par séance
+const APART = 6; // au moins six titres entre deux sons d'un même artiste
+const RESERVE = 45; // candidats valables en dessous desquels on récolte de nouveau
+// Trois façons de chercher autour d'un artiste, et la confiance qu'on leur fait.
+const WAYS = { radio: 1, lists: 1, near: 0.7 };
 
 const radioCache = new Map(); // artiste → titres de sa radio Deezer (partagé entre les sessions)
 const picCache = new Map(); // artiste → photo (promesse)
 const nearCache = new Map(); // artiste → artistes proches
-const radioIds = new Map(); // artiste → identifiant Deezer (pour son genre)
+const listCache = new Map(); // artiste → playlists publiques où il figure
+const relCache = new Map(); // artiste → artistes proches (fiches Deezer)
+const topCache = new Map(); // artiste → ses titres
 const trackInfo = new Map(); // titre → fiche Deezer (popularité, durée, artistes en featuring)
 const norm = (s) => (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
-const deezer = async (path) => {
-  const j = JSON.parse(await invoke("deezer", { path }));
-  if (j?.error) throw new Error(j.error.message || "Deezer indisponible"); // refus « poli » de Deezer
-  return j;
+const radioIds = new Map(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(IDS_KEY) || "[]");
+    } catch {
+      return [];
+    }
+  })(),
+); // artiste → identifiant Deezer
+let idsTimer = 0;
+const card = (t) => ({ title: t.title, artist: t.artist.name, artistId: t.artist.id, rank: t.rank ?? 0, duration: (t.duration ?? 0) * 1000 });
+const usable = (t) => t?.title && t.artist?.name && t.readable !== false;
+
+/** Tirage au sort pondéré, sans remise : renvoie la liste mélangée, les poids forts plutôt devant. */
+const shuffleBy = (list, weight) => list.map((x) => [Math.random() ** (1 / Math.max(1e-6, weight(x))), x]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+const pickBy = (list, weight) => {
+  const ws = list.map((x) => Math.max(0, weight(x)));
+  let r = Math.random() * ws.reduce((a, b) => a + b, 0);
+  return Math.max(0, ws.findIndex((w) => (r -= w) <= 0));
 };
-const readSet = (key) => {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(key) || "[]"));
-  } catch {
-    return new Set();
-  }
+
+/** Part de titres jamais entendus voulue (0 à 1). */
+export const newShare = () => {
+  const v = localStorage.getItem(NEW_KEY);
+  return v == null || !Number.isFinite(+v) ? 0.75 : Math.max(0.1, Math.min(1, +v / 100));
 };
+export const setNewShare = (v) => localStorage.setItem(NEW_KEY, String(Math.round(v * 100)));
 
 export class RadarStation {
   /** h = { deviceId(), knownArtists() → Set de noms normalisés, likedTracks() → [{ u, a, n }], topArtists() → [noms], recentUris() → Set, onFound(uri), onDrop(uris), onChange(), onError(e) } */
   constructor(h) {
     this.h = h;
     this.active = false;
-    this.played = readSet(PLAYED_KEY);
-    this.lastArtists = readSet(ARTISTS_KEY);
     this.session = 0;
     this.reset();
   }
 
   reset() {
     this.tracks = new Map(); // uri → artiste qui l'a amené { id, name, key }
-    this.frontier = new Map(); // artistes à explorer : clé → { id, name, pic, w, from }
-    this.used = new Set(); // artistes déjà proposés pendant cette session
-    this.opened = new Set(); // artistes dont on a déjà récupéré les proches
+    this.bag = new Map(); // la réserve de candidats : son → { title, artist, srcs, seeds… }
+    this.harvested = new Map(); // « façon|artiste » → nombre de fois où l'on a cherché là
+    this.lastKeys = []; // artistes des derniers titres choisis (pour les espacer)
+    this.debt = Math.random() * 0.4; // quand ça atteint 1, c'est le tour d'un son que tu connais
+    this.loose = 0; // titres en plus permis par artiste quand le couloir n'a plus rien de neuf
     this.penalized = new Set();
     this.focus = null; // { key, left } : les prochains choix viennent des voisins de cet artiste (« Plus comme ça »)
     this.seeds = new Map(); // tes artistes du moment : clé → { name, w }
@@ -100,10 +96,9 @@ export class RadarStation {
     this.vibe = ""; // ambiance visée (demande en langage normal)
     this.request = "";
     this.lane = new Map(); // le couloir d'ambiance : artiste → poids (artistes des radios de tes graines)
-    this.share = 0.3; // part de découvertes (le reste : tes sons de la même ambiance) — on reste surtout sur ce que tu aimes
-    this.pool = new Map(); // titres des radios Deezer : clé → { title, artist, artistId, w, from, froms }
+    this.share = newShare(); // part de titres jamais entendus
     this.usedTracks = new Set();
-    this.artistCount = new Map(); // titres déjà proposés par artiste (2 au plus par session)
+    this.artistCount = new Map(); // titres déjà proposés par artiste
     this.foreign = 0; // titres d'ailleurs à la suite (pas du Radar)
     this.dropped = new Set(); // titres mis de côté (changement d'ambiance) : sautés automatiquement, sans que ça compte comme « passé »
     this.profile = null; // genres de tes artistes (Map genre → part)
@@ -180,6 +175,7 @@ export class RadarStation {
     const seeds = (rel?.data ?? []).map((r) => ({ id: r.id, name: r.name, pic: r.picture_medium, fans: r.nb_fan }));
     if (seeds.length < 3) throw new Error("Pas assez d'artistes proches pour lancer le Radar depuis ce son.");
     return this.start(seeds, {
+      fixed: true, // l'artiste demandé reste l'ancre
       anchors: [a.name],
       styleFrom: [{ id: a.id, w: 2 }],
       seedArtists: [{ name: a.name, w: 2.5 }, ...seeds.slice(0, 6).map((s) => ({ name: s.name, w: 0.7 }))],
@@ -211,7 +207,6 @@ export class RadarStation {
     this.seeds.set(k, s);
   }
 
-  /** Radio Deezer d'un artiste (gardée en mémoire tant qu'Opale est ouvert). */
   /** Photo d'un artiste (pour les cartes des caps) : une simple recherche Deezer, gardée en mémoire. */
   picFor(name) {
     const k = norm(name);
@@ -230,20 +225,88 @@ export class RadarStation {
     return picCache.get(k);
   }
 
-  async radioFor(name) {
+  /** Identifiant Deezer d'un artiste (gardé d'une fois sur l'autre). */
+  async idFor(name, low = false) {
     const k = norm(name);
-    if (radioCache.has(k)) return radioCache.get(k);
+    if (radioIds.has(k)) return radioIds.get(k);
+    const found = await deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=3`, low);
+    const list = found?.data ?? [];
+    const a = list.find((x) => norm(x.name) === k) ?? list[0];
+    if (!a) return 0;
+    radioIds.set(k, a.id);
+    clearTimeout(idsTimer);
+    idsTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(IDS_KEY, JSON.stringify([...radioIds].slice(-900)));
+      } catch {}
+    }, 2000);
+    return a.id;
+  }
+
+  /** Radio Deezer d'un artiste. `again` : on la relit (Deezer en donne une autre à chaque fois). */
+  async radioFor(name, again = false, low = false) {
+    const k = norm(name);
+    if (!again && radioCache.has(k)) return radioCache.get(k);
     const job = (async () => {
-      const found = await deezer(`/search/artist?q=${encodeURIComponent(name)}&limit=1`);
-      const a = found?.data?.[0];
-      if (!a) return [];
-      radioIds.set(k, a.id);
-      const r = await deezer(`/artist/${a.id}/radio?limit=50`);
-      return (r?.data ?? []).filter((t) => t?.title && t.artist?.name).map((t) => ({ title: t.title, artist: t.artist.name, artistId: t.artist.id, rank: t.rank ?? 0, duration: (t.duration ?? 0) * 1000 }));
+      const id = await this.idFor(name, low);
+      if (!id) return [];
+      const r = await deezer(`/artist/${id}/radio?limit=50`, low);
+      const list = (r?.data ?? []).filter(usable).map(card);
+      mind.basket(`r:${k}`, [name, ...list.map((t) => t.artist)]);
+      return list;
     })();
-    radioCache.set(k, job);
+    if (!radioCache.has(k) || again) radioCache.set(k, job);
     job.catch(() => radioCache.delete(k));
     return job;
+  }
+
+  /**
+   * Playlists publiques autour d'un artiste. Des gens y ont mis côte à côte des sons qui vont ensemble :
+   * c'est souvent plus juste qu'une radio. On ne garde que celles où l'on retrouve d'autres artistes du couloir.
+   */
+  async listsFor(name) {
+    const k = norm(name);
+    if (!listCache.has(k)) {
+      const job = deezer(`/search/playlist?q=${encodeURIComponent(name)}&limit=25`).then((r) => (r?.data ?? []).filter((p) => p?.id && p.nb_tracks >= 15 && p.nb_tracks <= 400).map((p) => ({ id: p.id, title: p.title ?? "", tracks: null })));
+      listCache.set(k, job);
+      job.catch(() => listCache.delete(k));
+    }
+    return listCache.get(k);
+  }
+  async listTracks(p) {
+    p.tracks ??= deezer(`/playlist/${p.id}/tracks?limit=100`).then((r) => {
+      const list = (r?.data ?? []).filter(usable).map(card);
+      mind.basket(`p:${p.id}`, list.map((t) => t.artist));
+      return list;
+    });
+    p.tracks.catch(() => (p.tracks = null));
+    return p.tracks;
+  }
+
+  async relatedTo(name) {
+    const k = norm(name);
+    if (!relCache.has(k)) {
+      const job = (async () => {
+        const id = await this.idFor(name);
+        const r = id ? await deezer(`/artist/${id}/related?limit=20`) : null;
+        const list = (r?.data ?? []).filter((a) => a?.id && a.name).map((a) => ({ id: a.id, name: a.name }));
+        mind.basket(`v:${k}`, [name, ...list.map((a) => a.name)]);
+        return list;
+      })();
+      relCache.set(k, job);
+      job.catch(() => relCache.delete(k));
+    }
+    return relCache.get(k);
+  }
+
+  /** Les titres d'un artiste, pas seulement ses trois tubes. */
+  async topOf(id) {
+    if (!topCache.has(id)) {
+      const job = deezer(`/artist/${id}/top?limit=50`).then((r) => (r?.data ?? []).filter(usable).map(card));
+      topCache.set(id, job);
+      job.catch(() => topCache.delete(id));
+    }
+    return topCache.get(id);
   }
 
   /**
@@ -276,6 +339,99 @@ export class RadarStation {
       for (const a of set) bump(a, 0.5);
     });
     this.lane = lane;
+    this.wide = keepAll; // cap fait d'une playlist : on fait tourner ses différents coins
+    this.lastSeeds = [];
+    this.bag.clear();
+    this.harvested.clear();
+    this.loose = 0;
+    this.stepped = new Set();
+    mind.anchored(anchorKey);
+    for (const [i, c] of cands.entries()) {
+      const s = this.seeds.get(norm(c.name));
+      if (!s) continue; // une autre ambiance : sa radio reste dehors
+      this.harvested.set(`radio|${norm(c.name)}`, 1);
+      this.pour(radios[i], { key: norm(c.name), name: s.name, w: s.w }, norm(c.name));
+    }
+  }
+
+  /** Verse des titres dans la réserve. `src` = d'où ils viennent (deux sources différentes = deux avis). */
+  pour(list, seed, src, { list: isList = false } = {}) {
+    const sk = norm(seed.name);
+    list.forEach((t, i) => {
+      const ak = norm(t.artist);
+      const key = songKey(t.title, t.artist);
+      const c = this.bag.get(key) ?? { ...t, key, ak, pull: 0, seeds: new Set(), srcs: new Set(), lists: 0 };
+      if (!c.srcs.has(src)) {
+        c.pull += seed.w * (1 - (0.5 * i) / Math.max(1, list.length));
+        if (isList) c.lists++;
+      }
+      c.srcs.add(src);
+      c.seeds.add(seed.key);
+      if (seed.feat) c.viaFeat = true;
+      if (ak === sk) c.ownTrack = true;
+      this.bag.set(key, c);
+    });
+  }
+
+  /** Autour de qui chercher : les titres et les artistes que tu aimes en ce moment. */
+  sources() {
+    const out = [];
+    for (const t of [...this.trackSeeds.values()].filter((s) => s.w > 0.05).sort((a, b) => b.w - a.w).slice(0, 8)) {
+      out.push({ key: t.key, name: t.artist, w: t.w * 0.6 });
+      for (const f of t.feats.slice(0, 3)) out.push({ key: t.key, name: f, w: t.w, feat: true });
+    }
+    for (const s of this.seeds.values()) if (s.w > 0.05) out.push({ key: norm(s.name), name: s.name, w: s.w * (this.trackSeeds.size ? 0.7 : 1) });
+    return out.filter((s) => !this.penalized.has(norm(s.name)));
+  }
+
+  /** Va chercher de nouveaux candidats, là où l'on a le moins cherché jusqu'ici. */
+  async harvest(n = 4, only = null) {
+    const jobs = [];
+    for (const s of only ?? this.sources()) {
+      for (const [way, trust] of Object.entries(WAYS)) {
+        const done = this.harvested.get(`${way}|${norm(s.name)}`) ?? 0;
+        jobs.push({ s, way, w: (s.w * trust) / (1 + done) ** 2 });
+      }
+    }
+    const seen = new Set();
+    const picks = shuffleBy(jobs, (j) => j.w).filter((j) => {
+      const id = `${j.way}|${norm(j.s.name)}`;
+      return !seen.has(id) && seen.add(id);
+    }).slice(0, n);
+    const lane = this.lane;
+    await Promise.all(
+      picks.map(async ({ s, way }) => {
+        const k = norm(s.name);
+        const id = `${way}|${k}`;
+        const done = this.harvested.get(id) ?? 0;
+        this.harvested.set(id, done + 1);
+        if (way === "radio") {
+          const list = await this.radioFor(s.name, done > 0);
+          if (this.lane === lane) this.pour(list, s, k);
+        } else if (way === "near") {
+          const rel = (await this.relatedTo(s.name)).filter((a) => !this.penalized.has(norm(a.name)));
+          const some = shuffleBy(rel, (a) => Math.exp(2.5 * mind.guess(a.name).v) * (this.lane.size && !this.lane.has(norm(a.name)) ? 0.25 : 1) * mind.freshness(norm(a.name))).slice(0, 3);
+          for (const a of some) {
+            const top = await this.topOf(a.id).catch(() => []);
+            if (this.lane !== lane) return;
+            this.pour(shuffleBy(top, (t) => 1 / (3 + top.indexOf(t))).slice(0, 12), { ...s, w: s.w * 0.7 }, k);
+          }
+        } else {
+          const lists = (await this.listsFor(s.name)).slice(done * 2, done * 2 + 2);
+          for (const p of lists) {
+            const list = await this.listTracks(p).catch(() => []);
+            if (this.lane !== lane) return;
+            // Combien d'artistes de cette playlist sont déjà du couloir ? Trop peu : elle part dans tous les sens.
+            const names = [...new Set(list.map((t) => norm(t.artist)))];
+            const inside = names.filter((x) => this.lane.has(x)).length / Math.max(1, names.length);
+            if (names.length < 6 || (this.lane.size && inside < 0.25)) continue;
+            for (const x of names) this.lane.set(x, (this.lane.get(x) ?? 0) + 0.5 * inside);
+            this.pour(list, { ...s, w: s.w * (0.6 + inside) }, `p:${p.id}`, { list: true });
+          }
+        }
+      }).map((j) => j.catch(() => {})),
+    );
+    this.updateCut();
   }
 
   /** Poids d'un artiste dans le couloir d'ambiance (0 = hors couloir). */
@@ -356,138 +512,133 @@ export class RadarStation {
     return w ? { lr: lr / w, dur: dur / w } : null;
   }
 
-  /**
-   * Des titres jamais entendus, choisis TITRE PAR TITRE : autour des titres que tu aimes (les radios
-   * de leurs artistes en featuring comptent plus que celle de l'artiste principal), complétés par les
-   * artistes du couloir d'ambiance. Un titre recommandé par plusieurs sources, et qui ressemble à ce
-   * que tu aimes en ce moment (même « niveau » de popularité, durée proche), passe en premier.
-   */
-  async discoverFromSeeds(n, opts = {}) {
-    const sources = [];
-    const tracks = [...this.trackSeeds.values()].filter((s) => s.w > 0.05).sort((a, b) => b.w - a.w).slice(0, 6);
-    for (const t of tracks) {
-      sources.push({ key: t.key, name: t.artist, w: t.w * 0.6 });
-      for (const f of t.feats.slice(0, 3)) sources.push({ key: t.key, name: f, w: t.w * 1.0, feat: true });
-    }
-    for (const s of [...this.seeds.values()].filter((x) => x.w > 0.05).sort((a, b) => b.w - a.w).slice(0, 6)) {
-      sources.push({ key: norm(s.name), name: s.name, w: s.w * (tracks.length ? 0.5 : 1) });
-    }
-    if (!sources.length) return [];
-    const radios = await Promise.all(sources.map((src) => this.radioFor(src.name).catch(() => [])));
-    const pool = new Map();
-    radios.forEach((list, si) => {
-      const src = sources[si];
-      const srcArtist = norm(src.name);
-      list.forEach((t, i) => {
-        const ak = norm(t.artist);
-        const key = `${ak}|${norm(cleanTitle(t.title))}`;
-        if (this.usedTracks.has(key) || this.trackSeeds.has(key) || this.penalized.has(ak) || (this.artistCount.get(ak) ?? 0) >= 2) return;
-        const c = pool.get(key) ?? { ...t, key, ak, score: 0, seeds: new Set(), srcs: new Set() };
-        c.lane = this.lane.size ? this.lane.get(ak) ?? 0 : 1;
-        c.score += src.w * (1 - i / 70) * (ak === srcArtist ? 0.6 : 1);
-        c.seeds.add(src.key);
-        c.srcs.add(srcArtist); // radios DIFFÉRENTES qui le recommandent (un titre et son artiste = la même radio, comptée une fois)
-        if (src.feat) c.viaFeat = true;
-        if (ak === srcArtist) c.ownTrack = true;
-        pool.set(key, c);
-      });
-    });
+  /** Les candidats valables de la réserve, notés, les meilleurs d'abord. */
+  ranking() {
+    const guesses = new Map();
+    const guess = (c) => {
+      if (!guesses.has(c.ak)) guesses.set(c.ak, mind.guess(c.artist));
+      return guesses.get(c.ak);
+    };
     const center = this.centroid();
-    // Cohérence : hors du couloir d'ambiance, seulement si plusieurs sources s'accordent dessus.
-    // Et un artiste que tu ne connais pas doit être recommandé par plusieurs de tes sons (moins de « paris »).
-    const knownArtists = this.knownSet ?? new Set();
-    const coherent = [...pool.values()].filter((c) => {
-      c.known = knownArtists.has(c.ak);
-      // Dans le cœur de l'ambiance, ou recommandé par plusieurs de tes sons ET au moins au bord du couloir.
-      return this.lane.size ? this.isCore(c.ak) || (c.srcs.size >= 2 && c.lane > 0) : true;
-    });
-    let list = coherent.filter((c) => c.known || c.srcs.size >= 2 || c.lane >= 1.5);
-    // Trop peu de candidats « sûrs » (peu d'artistes connus dans ce style) : on élargit un peu.
-    if (list.length < n * 3) list = coherent;
-    for (const c of list) {
-      let sim = 1;
+    const known = this.knownSet ?? new Set();
+    const lately = new Set(this.lastKeys.slice(-APART));
+    const out = [];
+    for (const c of this.bag.values()) {
+      if (this.usedTracks.has(c.key) || this.trackSeeds.has(c.key) || this.penalized.has(c.ak) || lately.has(c.ak)) continue;
+      if ((this.artistCount.get(c.ak) ?? 0) >= this.perArtist() || !mind.isNew("", c.key)) continue;
+      c.lane = this.lane.size ? this.lane.get(c.ak) ?? 0 : 1;
+      const core = !this.lane.size || this.isCore(c.ak);
+      // Au cœur de l'ambiance, ou recommandé par plusieurs sources ET au moins au bord du couloir.
+      const g = guess(c);
+      if (!core && !(c.srcs.size >= 2 && c.lane >= this.cut * 0.6 && g.v > -0.05)) continue;
+      if (g.v < -0.4 && g.sure > 1) continue; // tu passes cet artiste, ou ceux qui lui ressemblent
+      c.known = known.has(c.ak);
+      c.guess = g.v;
       let rankSim = 0.5;
       let durSim = 0.5;
       if (center && c.rank && c.duration) {
-        const d1 = (Math.log10(c.rank + 1) - center.lr) / 0.35; // même « niveau » : underground ou très connu
-        const d2 = (c.duration - center.dur) / 70000; // durée proche (un plugg de 2 min ≠ une ballade de 5 min)
+        const d1 = (Math.log10(c.rank + 1) - center.lr) / 0.35; // même « niveau » : confidentiel ou très connu
+        const d2 = (c.duration - center.dur) / 70000;
         rankSim = Math.exp(-(d1 * d1) / 2);
         durSim = Math.exp(-(d2 * d2) / 2);
-        sim = rankSim * durSim;
       }
-      const affinity = taste.artist(c.artist);
-      // Au bord du couloir (croisé dans une seule radio de l'ambiance) : possible, mais loin derrière le cœur.
-      if (this.lane.size && !this.isCore(c.ak)) c.score *= 0.35;
-      c.score *= (1 + 0.8 * (c.srcs.size - 1)) * (1 + Math.min(1, c.lane * 0.35)) * (0.45 + 0.55 * sim) * affinity * (this.lastArtists.has(c.ak) ? 0.6 : 1) * (c.known ? 1.6 : 0.8);
-      // Le modèle entraîné sur tes écoutes ajuste le classement selon les indices qui marchent pour toi.
-      c.x = learner.features({ sources: c.srcs.size, lane: c.lane, rankSim, durSim, affinity, viaFeat: !!c.viaFeat, logRank: c.rank ? Math.log10(c.rank + 1) : 5.5, ownTrack: !!c.ownTrack, known: c.known });
+      c.x = learner.features({ sources: c.srcs.size, lane: c.lane, rankSim, durSim, affinity: taste.artist(c.artist), viaFeat: !!c.viaFeat, logRank: c.rank ? Math.log10(c.rank + 1) : 5.5, ownTrack: !!c.ownTrack, known: c.known, guess: g.v, lists: c.lists });
       c.p = learner.predict(c.x);
-      c.score *= 0.4 + 1.2 * c.p;
+      // Un peu de curiosité pour les artistes sur lesquels on ne sait encore rien.
+      const bet = c.p + (Math.random() - 0.5) * 0.22 / Math.sqrt(1 + g.sure);
+      const style = genreFit(this.profile, cachedGenre(c.artistId));
+      c.score = Math.max(0.02, bet) ** 5 * (core ? 1 : 0.4) * style * mind.freshness(c.ak) * (0.65 + 0.35 * rankSim * durSim) * (0.7 + 0.3 * Math.min(1, c.pull / 2));
+      if (this.wide) c.score /= (1 + this.lastSeeds.filter((l) => l.some((k) => c.seeds.has(k))).length) ** 1.5;
+      out.push(c);
     }
-    // « Plus comme ça » : les prochains viennent de ce titre-là (ou de son artiste).
-    if (this.focus?.left > 0) {
-      const near = list.filter((c) => c.seeds.has(this.focus.key) || c.ak === this.focus.artist);
-      if (near.length) list = near;
-    }
-    // Les bords du couloir ne sont qu'une épice : s'il reste peu de titres au cœur de l'ambiance, on ne prend
-    // que ceux-là, et le reste viendra des titres phares de ses artistes (voir laneTrack), pas d'à côté.
-    if (this.lane.size) {
-      const core = list.filter((c) => this.isCore(c.ak));
-      if (core.length < n * 2) list = core;
-    }
-    if (list.filter((c) => c.srcs.size >= 2).length >= n * 3) list = list.filter((c) => c.srcs.size >= 2);
-    list = list.sort((a, b) => b.score - a.score).slice(0, 24);
-    if (this.profile?.size) {
-      const genres = await Promise.all(list.map((c) => artistGenre(c.artistId)));
-      list.forEach((c, i) => (c.score *= genreFit(this.profile, genres[i])));
-      list.sort((a, b) => b.score - a.score);
-    }
-    const likedUris = new Set((this.liked ?? []).map((t) => t.u));
-    // Claude choisit et ordonne parmi les meilleurs candidats (sauf quand il faut aller vite).
-    let ordered = null;
-    if (!opts.fast && this.h.aiReady?.() && list.length > n) {
-      const shortlist = list.slice(0, 20);
-      const picks = await this.h.curate?.(shortlist.map((c) => ({
-        title: c.title,
-        artist: c.artist,
-        duration: c.duration,
-        tier: c.rank > 700000 ? "très connu" : c.rank > 400000 ? "connu" : "confidentiel",
-        note: [c.known ? "artiste qu'il écoute déjà" : "", c.srcs.size >= 2 ? `recommandé par ${c.srcs.size} de ses sons` : ""].filter(Boolean).join(", "),
-      })), Math.min(n + 2, shortlist.length), this.aiContext()).catch(() => null);
-      if (picks?.length) ordered = picks.map((pk) => ({ ...shortlist[pk.index], reason: pk.reason }));
-    }
-    const top = ordered ?? list.slice(0, 12);
+    return out.sort((a, b) => b.score - a.score);
+  }
+
+  /**
+   * Titres d'un même artiste : deux, puis un de plus tous les quarante titres. Quand le couloir n'a plus
+   * rien de neuf, on creuse les artistes qui y sont déjà : jamais on n'en sort pour remplir.
+   */
+  perArtist() {
+    return PER_ARTIST + this.loose + Math.floor(this.count / 40);
+  }
+
+  /** Des titres jamais entendus, choisis un par un dans la réserve (remplie au besoin). */
+  async discover(n, opts = {}) {
     const out = [];
-    for (let tries = 0; out.length < n && top.length && tries < n * 4; tries++) {
-      let c;
-      if (ordered) {
-        c = top.shift();
-        // Jamais deux fois le même artiste d'affilée : on le décale un peu plus loin.
-        const last = out.length ? this.tracks.get(out[out.length - 1])?.key : null;
-        if (last && c.ak === last && top.length) {
-          top.push(c);
-          c = top.shift();
+    this.loose = 0;
+    for (let round = 0; round < 5 && out.length < n; round++) {
+      let list = this.ranking();
+      if (list.length < (opts.fast ? 12 : RESERVE)) {
+        await this.harvest(opts.fast ? 3 : 5);
+        list = this.ranking();
+      }
+      if (list.length < 6 && round >= 1) this.loose++;
+      if (!list.length) continue;
+      // « Plus comme ça » : les prochains viennent de ce titre-là, ou de son artiste.
+      if (this.focus?.left > 0) {
+        const near = list.filter((c) => c.seeds.has(this.focus.key) || c.seeds.has(this.focus.artist) || c.ak === this.focus.artist);
+        if (near.length) list = near;
+      }
+      let top = list.slice(0, 20);
+      if (this.profile?.size) {
+        const genres = await Promise.all(top.map((c) => artistGenre(c.artistId)));
+        // Un genre absent de l'ambiance : on ne le garde que s'il n'y a rien d'autre.
+        const fits = top.filter((c, i) => (c.fit = genreFit(this.profile, genres[i])) >= 0.5);
+        if (fits.length >= 3) top = fits;
+      }
+      // Claude choisit et ordonne parmi les meilleurs candidats (sauf quand il faut aller vite).
+      if (!opts.fast && !opts.noAi && this.h.aiReady?.() && top.length > n) {
+        const picks = await this.h.curate?.(top.map((c) => ({
+          title: c.title,
+          artist: c.artist,
+          duration: c.duration,
+          tier: c.rank > 700000 ? "très connu" : c.rank > 400000 ? "connu" : "confidentiel",
+          note: [c.known ? "artiste qu'il écoute déjà" : "", c.guess > 0.35 ? "il garde les artistes voisins" : "", c.srcs.size >= 2 ? `recommandé par ${c.srcs.size} de ses sons` : ""].filter(Boolean).join(", "),
+        })), Math.min(n + 2, top.length), this.aiContext()).catch(() => null);
+        for (const pk of picks ?? []) {
+          const c = top[pk.index];
+          if (out.length < n && c && !this.lastKeys.slice(-2).includes(c.ak)) await this.take(c, out, pk.reason);
         }
       }
-      else {
-        const total = top.reduce((sum, x) => sum + x.score, 0);
-        let r = Math.random() * total;
-        c = top.splice(Math.max(0, top.findIndex((x) => (r -= x.score) <= 0)), 1)[0];
+      while (out.length < n && top.length) {
+        const c = top.splice(pickBy(top, (x) => x.score), 1)[0];
+        if (!this.lastKeys.slice(-APART).includes(c.ak)) await this.take(c, out);
       }
-      this.usedTracks.add(c.key);
-      const tr = await sp.findTrack(cleanTitle(c.title), c.artist).catch(() => null);
-      // Jamais entendu : ni dans tes likes, ni écouté récemment, ni déjà passé sur le Radar.
-      if (!tr || likedUris.has(tr.uri) || this.played.has(tr.uri) || this.recent.has(tr.uri) || this.tracks.has(tr.uri)) continue;
-      if (this.focus?.left > 0) this.focus.left--;
-      this.artistCount.set(c.ak, (this.artistCount.get(c.ak) ?? 0) + 1);
-      const inPlaylist = this.h.playlistOf?.(tr.uri);
-      this.tracks.set(tr.uri, { id: c.artistId, name: c.artist, key: c.ak, from: [...c.seeds][0], seeds: [...c.seeds], x: c.x, ai: !!c.reason, familiar: !!inPlaylist, playlist: inPlaylist });
-      if (c.reason) this.reasons.set(tr.uri, c.reason);
-      this.objects.set(tr.uri, tr);
-      out.push(tr.uri);
-      if (!inPlaylist) this.h.onFound?.(tr.uri); // étiquette « Suggestion » seulement pour une vraie découverte
     }
+    // Vraiment plus rien dans la réserve : on fouille la discographie des artistes du couloir.
+    while (out.length < n) {
+      const uri = await this.laneTrack(new Set(out));
+      if (!uri) break;
+      out.push(uri);
+    }
+    this.count += out.length;
     return out;
+  }
+
+  /** Retrouve un candidat sur Spotify et l'ajoute au Radar, s'il est vraiment nouveau pour toi. */
+  async take(c, out, reason = "") {
+    if (this.usedTracks.has(c.key)) return false;
+    this.usedTracks.add(c.key);
+    const tr = await sp.findTrack(cleanTitle(c.title), c.artist).catch(() => null);
+    if (!tr || this.tracks.has(tr.uri) || out.includes(tr.uri) || this.likedUris.has(tr.uri) || this.recent.has(tr.uri) || !mind.isNew(tr.uri, songKey(tr.name, tr.artists?.[0]?.name))) return false;
+    const mine = this.h.playlistOf?.(tr.uri);
+    if (mine && !mind.rested(tr.uri, c.key)) return false;
+    if (this.focus?.left > 0) this.focus.left--;
+    this.noteArtist(c.ak);
+    this.lastSeeds = [...(this.lastSeeds ?? []), [...c.seeds]].slice(-8);
+    mind.show(c.key);
+    this.tracks.set(tr.uri, { id: c.artistId, name: c.artist, key: c.ak, from: [...c.seeds][0], seeds: [...c.seeds], x: c.x, p: c.p, song: c.key, ai: !!reason, familiar: !!mine, playlist: mine });
+    if (reason) this.reasons.set(tr.uri, reason);
+    this.objects.set(tr.uri, tr);
+    out.push(tr.uri);
+    if (!mine) this.h.onFound?.(tr.uri); // étiquette « Suggestion » seulement pour une vraie découverte
+    return true;
+  }
+
+  noteArtist(ak) {
+    this.artistCount.set(ak, (this.artistCount.get(ak) ?? 0) + 1);
+    this.lastKeys.push(ak);
+    if (this.lastKeys.length > 20) this.lastKeys.shift();
   }
 
   /** Ce que Claude doit savoir de la session pour bien choisir. */
@@ -504,6 +655,34 @@ export class RadarStation {
     };
   }
 
+  /**
+   * Qui sert de départ cette fois. Tes artistes du moment, ceux que tu gardes et ceux que tu écoutes depuis
+   * longtemps, tirés au sort selon leur poids : le premier est l'ancre, et une ancre récente laisse son tour.
+   */
+  lineUp(opts) {
+    if (opts.fixed) return opts.seedArtists ?? [];
+    const pool = new Map();
+    const add = (list, part) => {
+      const max = Math.max(1e-6, ...list.map((c) => c.w ?? 1));
+      for (const c of list) {
+        const k = norm(c.name);
+        if (!k) continue;
+        const prev = pool.get(k);
+        const w = (part * (c.w ?? 1)) / max;
+        if (prev) prev.w += w;
+        else pool.set(k, { name: c.name, w });
+      }
+    };
+    if (opts.seedArtists) add(opts.seedArtists, 1);
+    else {
+      add(this.h.seedArtists?.() ?? [], 1);
+      add(mind.loved(16), 0.7);
+      add((this.h.styleCandidates?.() ?? []).slice(0, 30), 0.6);
+    }
+    const drawn = shuffleBy([...pool.values()], (c) => c.w * Math.exp(mind.guess(c.name).v) * mind.anchorRest(norm(c.name)));
+    return drawn.slice(0, 10).map((c, i) => ({ name: c.name, w: 0.8 + 1.4 * c.w - i * 0.04 }));
+  }
+
   /** seeds = artistes Deezer { id, name, pic } ; opts = { anchors: [noms], styleFrom: [{ id, w }], seedArtists: [{ name, w }] } */
   async start(seeds, opts = {}) {
     this.reset();
@@ -514,17 +693,16 @@ export class RadarStation {
       this.direction = { id: opts.direction.id, label: opts.direction.label, vibe: opts.vibe ?? "" };
       this.dirVisited.add(opts.direction.id);
     }
-    this.known = this.h.knownArtists?.() ?? new Set();
     this.recent = this.h.recentUris?.() ?? new Set(); // déjà entendus récemment, Radar ou pas (exclus des découvertes)
-    this.veryRecent = this.h.recentUris?.(12) ?? new Set(); // les tout derniers : pas remis tout de suite
-    // Tes sons à remettre dans la session : likés, les plus écoutés dans Opale, et ceux que tu écoutes en ce moment.
+    // Tes sons à remettre dans la séance : likés, dans tes playlists, ou souvent écoutés dans Opale.
     this.familiar = this.h.familiarTracks?.() ?? null;
     // Artistes que tu connais (tes écoutes, tes likes, tes playlists) : leurs nouveaux sons passent avant les inconnus.
     this.knownSet = new Set([...(this.h.knownArtists?.() ?? []), ...(this.familiar ?? []).flatMap((t) => t.a ?? [])]);
     this.liked = this.h.likedTracks?.() ?? [];
+    this.likedUris = new Set(this.liked.map((t) => t.u));
     this.lastFamiliar = "";
     // Graines : ce que tu écoutes vraiment (ou le son en cours), réduites à une seule ambiance.
-    const cands = opts.seedArtists ?? this.h.seedArtists?.() ?? [];
+    const cands = this.lineUp(opts);
     this.vibe = opts.vibe ?? "";
     this.request = opts.request ?? "";
     this.cands = cands; // tes artistes du moment : réserve d'ambiances pour « Changer d'ambiance »
@@ -533,7 +711,7 @@ export class RadarStation {
     // Cap fait d'une playlist : ses titres à toi reviennent plus volontiers que le reste de ta bibliothèque.
     if (opts.favor?.length && this.familiar) {
       const favor = new Set(opts.favor);
-      this.familiar = this.familiar.map((t) => (favor.has(t.u) ? { ...t, w: (t.w ?? 1) * 3 + 1 } : t));
+      this.familiar = this.familiar.map((t) => (favor.has(t.u) ? { ...t, fav: true } : t));
     }
     await this.buildLane(cands, { keepAll: !!opts.wide }).catch(() => cands.forEach((s) => this.addSeed(s.name, s.w)));
     if (!alive()) return;
@@ -543,12 +721,13 @@ export class RadarStation {
       if (!this.lane.size || this.inLane(artist) > 0 || norm(artist) === norm(this.anchor)) this.addTrackSeed(t, t.w ?? 1);
     }
     // On laisse le temps aux fiches Deezer d'arriver (featurings, popularité) avant le premier choix.
-    await Promise.all([...this.trackSeeds.values()].map((sd) => this.enrichTrack(sd.title, sd.artist).catch(() => null)));
+    const sds = [...this.trackSeeds.values()].sort((a, b) => b.w - a.w).map((sd) => () => this.enrichTrack(sd.title, sd.artist).catch(() => null));
+    await Promise.all(sds.slice(0, 4).map((f) => f()));
     if (!alive()) return;
-    seeds.forEach((s, i) => this.addArtist(s, 1 - i / (seeds.length * 2), null));
     // Profil de style : d'abord les artistes de départ, complété ensuite par tes artistes les plus likés.
     this.styleFrom = opts.styleFrom ?? [];
-    genreProfile([...this.styleFrom, ...seeds.map((s) => ({ id: s.id }))]).then((p) => alive() && (this.profile = p)).catch(() => {});
+    const style = [...this.styleFrom, ...[...this.seeds].map(([k, s]) => ({ id: radioIds.get(k), w: s.w })).filter((s) => s.id)];
+    genreProfile(style).then((p) => alive() && p?.size && (this.profile = p)).catch(() => {});
     this.h.onChange?.();
     // On démarre vite avec quelques titres, le reste arrive en arrière-plan.
     const first = await this.batch(3, true, { fast: true });
@@ -568,14 +747,6 @@ export class RadarStation {
     if (!alive()) return;
     this.h.onChange?.();
     setTimeout(() => this.refill(), 2500); // puis la suite, prévue dans « À suivre »
-    // Les proches des artistes de départ, pour avoir de quoi tenir longtemps.
-    for (const s of seeds.slice(0, 4)) this.open(s, 0.6).catch(() => {});
-    // Ancres : les proches de tes artistes les plus likés. Un artiste proche de plusieurs d'entre eux
-    // (et des découvertes) devient prioritaire.
-    Promise.all((opts.anchors ?? this.h.topArtists?.() ?? []).slice(0, 6).map((name) => this.openFamiliar({ name }, 0.9).catch(() => null)))
-      .then(() => genreProfile([...this.styleFrom, ...seeds.map((s) => ({ id: s.id })), ...this.anchorIds.map((id) => ({ id, w: 1.5 }))]))
-      .then((p) => alive() && p?.size && (this.profile = p))
-      .catch(() => {});
     setTimeout(() => this.refill(), 4000);
   }
 
@@ -591,293 +762,108 @@ export class RadarStation {
     this.h.onChange?.();
   }
 
-  addArtist(a, w, from) {
-    if (!a?.id || !a.name) return;
-    const key = norm(a.name);
-    if (this.used.has(key)) return;
-    // Tes artistes déjà likés restent possibles, mais rarement : le Radar sert à découvrir.
-    // Et un artiste déjà proposé lors d'une session récente passe après les nouveaux.
-    const weight = w * (this.known.has(key) ? 0.15 : 1) * (this.lastArtists.has(key) ? 0.3 : 1);
-    const prev = this.frontier.get(key);
-    if (prev) {
-      // Proche de plusieurs artistes que tu aimes : c'est un excellent candidat.
-      prev.w = Math.max(prev.w, weight);
-      if (from) prev.froms.add(from);
-    } else {
-      this.frontier.set(key, { id: a.id, name: a.name, pic: a.pic ?? "", w: weight, from, froms: new Set(from ? [from] : []), fans: a.fans ?? 0 });
-    }
-  }
-
-  /** Ajoute les artistes proches de `a` à explorer. */
-  async open(a, w) {
-    const key = norm(a.name);
-    if (this.opened.has(key)) {
-      for (const f of this.frontier.values()) if (f.from === key) f.w *= 1 + w; // déjà ouvert : on renforce
-      return;
-    }
-    this.opened.add(key);
-    let rel;
-    try {
-      rel = await deezer(`/artist/${a.id}/related?limit=20`);
-    } catch (e) {
-      this.opened.delete(key); // on pourra réessayer plus tard
-      throw e;
-    }
-    (rel?.data ?? []).forEach((r, i) => this.addArtist({ id: r.id, name: r.name, pic: r.picture_medium, fans: r.nb_fan }, w * (1 - i / 24), key));
-    // Sa radio Deezer : des titres de la même ambiance, d'autres artistes.
-    const radio = await deezer(`/artist/${a.id}/radio?limit=40`).catch(() => null);
-    (radio?.data ?? []).forEach((t, i) => {
-      if (!t?.title || !t.artist?.name) return;
-      const ak = norm(t.artist.name);
-      if (ak === key) return; // ses propres titres : on cherche à découvrir autour de lui
-      const tk = `${ak}|${norm(cleanTitle(t.title))}`;
-      const prev = this.pool.get(tk);
-      const weight = w * (1 - i / 50);
-      if (prev) {
-        prev.w = Math.max(prev.w, weight);
-        prev.froms.add(key);
-      } else {
-        this.pool.set(tk, { title: t.title, artist: t.artist.name, artistId: t.artist.id, w: weight, from: key, froms: new Set([key]) });
-      }
-    });
-  }
-
-  /** Un titre des radios : présent dans plusieurs radios, du bon style, d'un artiste pas encore trop entendu. */
-  pickPoolTrack() {
-    let list = [...this.pool.entries()].filter(([k, t]) => {
-      const ak = norm(t.artist);
-      return !this.usedTracks.has(k) && !this.penalized.has(ak) && !this.known.has(ak) && (this.artistCount.get(ak) ?? 0) < 2;
-    });
-    // Toujours dans le couloir d'ambiance.
-    if (this.lane.size) {
-      list = list.filter(([, t]) => this.isCore(t.artist));
-    }
-    if (!list.length) return null;
-    if (this.focus?.left > 0) {
-      const near = list.filter(([, t]) => t.from === this.focus.key || t.froms.has(this.focus.key));
-      if (near.length) list = near;
-    }
-    const weights = list.map(([, t]) => Math.max(t.w, 0.01) * (1 + 0.8 * (t.froms.size - 1)) * genreFit(this.profile, cachedGenre(t.artistId)) * taste.artist(t.artist));
-    let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-    const i = Math.max(0, weights.findIndex((w) => (r -= w) <= 0));
-    const [k, t] = list[i];
-    this.usedTracks.add(k);
-    return t;
-  }
-
-  pickArtist() {
-    let list = [...this.frontier.entries()].filter(([k]) => !this.used.has(k) && !this.penalized.has(k));
-    // Toujours dans l'ambiance : seulement des artistes du cœur du couloir.
-    // (Avant, à court d'idées, le Radar piochait autour de TOUS tes artistes préférés, tous styles confondus.)
-    if (this.lane.size) {
-      list = list.filter(([k]) => this.isCore(k));
-    }
-    if (!list.length) return null;
-    // « Plus comme ça » : les prochains viennent des voisins directs de l'artiste choisi.
-    if (this.focus?.left > 0) {
-      const near = list.filter(([, a]) => a.from === this.focus.key || a.froms?.has(this.focus.key));
-      if (near.length) {
-        this.focus.left--;
-        list = near;
-      }
-    }
-    // Cohérence : s'il y a des artistes proches de plusieurs de tes artistes, ils passent en premier (3 fois sur 4).
-    const strong = list.filter(([, a]) => a.froms?.size >= 2);
-    if (strong.length >= 2 && Math.random() < 0.75) list = strong;
-    const pick = (k, a) => {
-      this.used.add(k);
-      this.lastArtists.add(k);
-      localStorage.setItem(ARTISTS_KEY, JSON.stringify([...this.lastArtists].slice(-60)));
-      return { ...a, key: k };
-    };
-    const weights = list.map(([, a]) => this.appeal(a));
-    let r = Math.random() * weights.reduce((n, w) => n + w, 0);
-    const i = weights.findIndex((w) => (r -= w) <= 0);
-    return pick(...list[Math.max(0, i)]);
-  }
-
-  /** Chances qu'un artiste te plaise : proximité, nombre de tes artistes dont il est proche, notoriété. */
-  appeal(a) {
-    const overlap = 1 + 0.8 * Math.max(0, a.froms.size - 1) ** 1.2;
-    const fame = a.fans ? Math.min(1.25, Math.max(0.35, Math.log10(a.fans + 10) / 5)) : 0.8;
-    const style = genreFit(this.profile, cachedGenre(a.id)); // genre déjà connu : on en tient compte
-    return Math.max(a.w, 0.01) * overlap * fame * style * taste.artist(a.name); // et ce que tes « passer » ont appris
-  }
-
-  /** Un titre de cet artiste (surtout ses plus connus), retrouvé sur Spotify. */
-  async trackFor(a) {
-    const top = await deezer(`/artist/${a.id}/top?limit=8`);
-    const list = (top?.data ?? []).filter((t) => t.title);
-    // Ses titres phares d'abord (ceux qui ont le plus de chances de plaire), avec un peu de variété.
-    const order = list.map((t, i) => ({ t, s: Math.random() * (1 - i / 9) ** 2 })).sort((x, y) => y.s - x.s);
-    for (const { t } of order.slice(0, 3)) {
-      const tr = await sp.findTrack(cleanTitle(t.title), a.name).catch(() => null);
-      if (tr && !this.played.has(tr.uri) && !this.recent.has(tr.uri) && !this.tracks.has(tr.uri)) return tr;
-    }
-    return null;
-  }
-
   /**
-   * Dernier secours quand l'ambiance n'a plus de découverte en réserve : un titre phare d'un artiste du
-   * couloir (un « classique » de l'ambiance, même déjà connu), plutôt que de partir dans un autre style.
+   * Quand la réserve est à sec : un titre jamais entendu d'un artiste du couloir, pris dans toute sa
+   * discographie (pas toujours le même tube).
    */
   async laneTrack(exclude) {
-    // Les artistes du cœur de l'ambiance ; 3 titres chacun au plus, puis jusqu'à 6 s'il n'y a plus que ça.
-    const pool = [...this.lane.entries()].filter(([k]) => this.isCore(k) && !this.penalized.has(k));
-    let cands = pool.filter(([k]) => (this.artistCount.get(k) ?? 0) < 3);
-    if (!cands.length) cands = pool.filter(([k]) => (this.artistCount.get(k) ?? 0) < 6);
-    for (let tries = 0; tries < 6 && cands.length; tries++) {
-      const weights = cands.map(([k, w]) => w * w * taste.artist(k) / (1 + (this.artistCount.get(k) ?? 0)));
-      let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-      const [k] = cands.splice(Math.max(0, weights.findIndex((w) => (r -= w) <= 0)), 1)[0];
+    const lately = new Set(this.lastKeys.slice(-APART));
+    const pool = [...this.lane.entries()].filter(([k]) => this.isCore(k) && !this.penalized.has(k) && !lately.has(k) && (this.artistCount.get(k) ?? 0) < 4 + Math.floor(this.count / 40));
+    const order = shuffleBy(pool, ([k, w]) => (w * Math.exp(2 * mind.guess(k).v) * mind.freshness(k)) / (1 + (this.artistCount.get(k) ?? 0)));
+    for (const [k] of order.slice(0, 6)) {
       try {
-        const a = (await deezer(`/search/artist?q=${encodeURIComponent(k)}&limit=1`))?.data?.[0];
-        if (!a || norm(a.name) !== k) continue;
-        const top = ((await deezer(`/artist/${a.id}/top?limit=10`))?.data ?? []).filter((t) => t.title);
-        // Pas encore joué par le Radar d'abord ; sinon un titre des séances d'avant peut revenir.
-        for (const fresh of [true, false]) {
-          for (const t of top) {
-            const tr = await sp.findTrack(cleanTitle(t.title), a.name).catch(() => null);
-            if (!tr || this.tracks.has(tr.uri) || exclude.has(tr.uri) || this.veryRecent?.has(tr.uri) || (fresh && this.played.has(tr.uri))) continue;
-            this.artistCount.set(k, (this.artistCount.get(k) ?? 0) + 1);
-            this.tracks.set(tr.uri, { id: a.id, name: a.name, key: k, familiar: true, lane: true });
-            this.objects.set(tr.uri, tr);
-            return tr.uri;
-          }
+        const id = await this.idFor(k);
+        const top = (id ? await this.topOf(id) : []).filter((t) => norm(t.artist) === k);
+        for (const t of shuffleBy(top, (x) => 1 / (4 + top.indexOf(x))).slice(0, 5)) {
+          const key = songKey(t.title, t.artist);
+          if (this.usedTracks.has(key) || !mind.isNew("", key)) continue;
+          this.usedTracks.add(key);
+          const tr = await sp.findTrack(cleanTitle(t.title), t.artist).catch(() => null);
+          if (!tr || this.tracks.has(tr.uri) || exclude.has(tr.uri) || this.likedUris.has(tr.uri) || !mind.isNew(tr.uri, key)) continue;
+          this.noteArtist(k);
+          mind.show(key);
+          this.tracks.set(tr.uri, { id, name: t.artist, key: k, seeds: [], song: key });
+          this.objects.set(tr.uri, tr);
+          this.h.onFound?.(tr.uri);
+          return tr.uri;
         }
       } catch {}
     }
     return null;
   }
 
-  /** Un de tes titres likés, de préférence d'un artiste proche de là où le Radar explore. */
-  pickFamiliar(exclude) {
+  /**
+   * Un de tes sons, de l'ambiance du moment, que tu n'as pas entendu depuis longtemps. Le nombre d'écoutes
+   * ne joue plus : c'est ce qui faisait revenir toujours les mêmes.
+   */
+  async pickFamiliar(exclude, minDays = 0) {
     const source = this.familiar?.length ? this.familiar : this.liked ?? [];
-    const veryRecent = this.veryRecent ?? new Set();
-    const ok = (t) => t?.u && t.a?.length && !exclude.has(t.u) && !veryRecent.has(t.u) && !this.tracks.has(t.u) && t.a[0] !== this.lastFamiliar;
-    // D'abord tes sons d'artistes du couloir d'ambiance (pas un titre d'un tout autre style).
-    const laneOf = (t) => Math.max(0, ...t.a.map((k) => this.lane.get(k) ?? 0), ...t.a.map((k) => (this.seeds.has(k) ? 2 : 0)));
-    let pool = source.filter((t) => ok(t) && !this.played.has(t.u));
-    // Tous tes sons de cette ambiance sont déjà passés sur le Radar (séances d'avant) : ils peuvent revenir,
-    // plutôt que de laisser la place à un autre style.
-    if (this.lane.size && pool.filter((t) => t.a.some((k) => this.isCore(k) || this.seeds.has(k))).length < 3) pool = source.filter(ok);
-    if (!pool.length) return null;
-    let inMood = this.lane.size ? pool.filter((t) => laneOf(t) > 0) : pool;
-    // Le cœur du couloir (artistes présents dans plusieurs radios, ou graines) passe avant ses bords.
-    const core = inMood.filter((t) => t.a.some((k) => this.isCore(k) || this.seeds.has(k)));
-    if (this.lane.size && core.length >= 3) inMood = core;
-    // Pas d'ambiance définie : tes sons du moment. Sinon, mieux vaut une découverte dans l'ambiance qu'un son d'un autre style.
-    if (!inMood.length && !this.lane.size) inMood = [...pool].sort((a, b) => (b.w ?? 1) - (a.w ?? 1)).slice(0, 15);
-    if (!inMood.length) return null;
-    const score = (t) => {
-      const like = taste.track(t.u) ** 2; // un son que tu passes souvent revient rarement
-      return like * (1 + laneOf(t)) * (t.w ?? 1) * (t.a.some((k) => this.opened.has(k)) ? 1.5 : 1);
-    };
-    const weights = inMood.map(score);
-    let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-    const t = inMood[Math.max(0, weights.findIndex((w) => (r -= w) <= 0))];
-    this.lastFamiliar = t.a[0];
-    return t;
+    const lately = new Set(this.lastKeys.slice(-APART));
+    const fits = (t) => t.a.some((k) => this.isCore(k) || this.seeds.has(k));
+    let pool = source.filter((t) => {
+      if (!t?.u || !t.a?.length || exclude.has(t.u) || this.tracks.has(t.u) || lately.has(t.a[0]) || this.penalized.has(t.a[0])) return false;
+      if (!(minDays ? mind.daysSince(t.u) >= minDays : mind.rested(t.u))) return false;
+      return !this.lane.size || t.a.some((k) => this.lane.has(k) || this.seeds.has(k));
+    });
+    const core = pool.filter(fits);
+    if (core.length || !minDays) pool = core; // rien de cette ambiance : une découverte prendra la place
+    for (const t of shuffleBy(pool, (x) => taste.track(x.u) ** 2 * (1 + Math.min(3, this.lane.get(x.a[0]) ?? 0)) * Math.min(1.5, 0.4 + mind.daysSince(x.u) / 40) * mind.freshness(x.a[0]) * (x.fav ? 3 : 1)).slice(0, 6)) {
+      const tr = this.objects.get(t.u) ?? (await sp.track(t.u.split(":").pop()).catch(() => null));
+      if (!tr) continue;
+      // Le même son sous une autre version a pu passer hier : on vérifie aussi à son titre.
+      const key = songKey(tr.name, tr.artists?.[0]?.name);
+      if (!(minDays ? mind.daysSince(t.u, key) >= minDays : mind.rested(t.u, key))) continue;
+      this.objects.set(t.u, tr);
+      this.noteArtist(t.a[0]);
+      this.tracks.set(t.u, { familiar: true, name: t.n, key: t.a[0], song: key });
+      return t.u;
+    }
+    return null;
   }
 
   async batch(n, first = false, opts = {}) {
     this.updateCut();
-    // Combien de tes titres dans ce paquet : selon la part de découvertes du moment (environ moitié-moitié),
-    // avec toujours au moins une découverte.
-    let want = first ? 1 : 0;
-    for (let i = first ? 1 : 0; i < n; i++) if (Math.random() > this.share) want++;
-    want = Math.min(want, n - 1);
-    const picks = [];
-    const taken = new Set();
-    for (let i = 0; i < want; i++) {
-      const t = this.pickFamiliar(taken);
-      if (!t) break;
-      taken.add(t.u);
-      picks.push(t);
-      this.tracks.set(t.u, { familiar: true, name: t.n, key: t.a[0] });
-    }
-    // Le reste en découvertes (y compris s'il y a peu de tes titres dans cette ambiance).
-    const fresh = await this.discover(n - picks.length, opts);
-    // Mélange : au démarrage, un de tes titres ouvre la session (il pose l'ambiance) ; les autres se glissent au milieu.
-    const out = [...fresh];
-    picks.forEach((t, i) => {
-      if (first && i === 0) out.unshift(t.u);
-      else out.splice(Math.max(first ? 1 : 0, Math.floor(Math.random() * (out.length + 1))), 0, t.u);
-    });
-    return out;
-  }
-
-  async discover(n, opts = {}) {
-    for (const f of this.frontier.values()) f.w *= DECAY;
-    for (const t of this.pool.values()) t.w *= DECAY;
-    // D'abord à partir de tes graines (ce que tu écoutes vraiment) ; les anciennes pistes en secours.
-    const out = await this.discoverFromSeeds(n, opts).catch(() => []);
-    if (out.length >= n) {
-      this.count += out.length;
-      return out;
-    }
-    // D'abord des titres des radios Deezer (l'ambiance de ce que tu apprécies en ce moment).
-    let guard = 0;
-    while (out.length < n && guard++ < n * 3) {
-      const t = this.pickPoolTrack();
-      if (!t) break;
-      if (this.focus?.left > 0 && (t.from === this.focus.key || t.froms.has(this.focus.key))) this.focus.left--;
-      if (this.profile?.size && genreFit(this.profile, await artistGenre(t.artistId)) < 0.5 && Math.random() < 0.85) continue;
-      const tr = await sp.findTrack(cleanTitle(t.title), t.artist).catch(() => null);
-      if (!tr || this.played.has(tr.uri) || this.recent.has(tr.uri) || this.tracks.has(tr.uri) || out.includes(tr.uri)) continue;
-      const ak = norm(t.artist);
-      this.artistCount.set(ak, (this.artistCount.get(ak) ?? 0) + 1);
-      this.tracks.set(tr.uri, { id: t.artistId, name: t.artist, key: ak, from: t.from });
-      out.push(tr.uri);
-      this.h.onFound?.(tr.uri);
-    }
-    let tries = 0;
-    while (out.length < n && tries < n * 3) {
-      const artists = [];
-      for (let i = 0; i < Math.min(3, n - out.length); i++) {
-        const a = this.pickArtist();
-        if (a) artists.push(a);
-      }
-      if (!artists.length) break;
-      tries += artists.length;
-      // Style : un artiste d'un autre genre que les tiens est presque toujours laissé de côté.
-      if (this.profile?.size) {
-        const genres = await Promise.all(artists.map((a) => artistGenre(a.id)));
-        for (let i = artists.length - 1; i >= 0; i--) {
-          if (genreFit(this.profile, genres[i]) < 0.5 && Math.random() < 0.85) artists.splice(i, 1);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      let mine = first && i === 0 && this.share < 0.95; // un son à toi pose l'ambiance
+      if (!mine) {
+        this.debt += 1 - this.share;
+        if (this.debt >= 1) {
+          this.debt--;
+          mine = true;
         }
-        if (!artists.length) continue;
       }
-      const found = await Promise.all(artists.map((a) => this.trackFor(a).catch(() => null)));
-      found.forEach((tr, i) => {
-        if (!tr || out.includes(tr.uri)) return;
-        this.tracks.set(tr.uri, { id: artists[i].id, name: artists[i].name, key: artists[i].key, from: artists[i].from });
-        out.push(tr.uri);
-        this.h.onFound?.(tr.uri);
-      });
+      const uri = mine ? await this.pickFamiliar(new Set(out)) : null;
+      if (uri) out.push(uri);
+      else out.push(null); // une découverte prendra cette place
     }
-    // Plus rien de neuf dans l'ambiance : des titres phares de ses artistes, plutôt qu'un autre style.
-    if (this.lane.size) {
-      const taken = new Set(out);
-      while (out.length < n) {
-        const uri = await this.laneTrack(taken);
+    const holes = out.filter((u) => !u).length;
+    const fresh = holes ? await this.discover(holes, opts) : [];
+    const list = out.map((u) => u ?? fresh.shift()).filter(Boolean);
+    // Pas assez de neuf dans cette ambiance : d'abord tes sons reposés, puis ceux d'il y a au moins trois jours.
+    for (const days of [0, 3]) {
+      while (list.length < n) {
+        const uri = await this.pickFamiliar(new Set(list), days);
         if (!uri) break;
-        taken.add(uri);
-        out.push(uri);
+        list.push(uri);
       }
     }
-    this.count += out.length;
-    return out;
+    // Presque tout a été entendu ou passé dans ce coin : on avance chez les voisins de ce que tu gardes.
+    if (!list.length) for (let i = 0; i < 3 && !list.length && (await this.extend()); i++) list.push(...(await this.discover(Math.min(n, 4), { fast: true })));
+    return list;
   }
 
-  /** Un titre liké écouté en entier : on explore aussi autour de son artiste. */
-  async openFamiliar(info, w = 0.7) {
-    const found = await deezer(`/search/artist?q=${encodeURIComponent(info.name)}&limit=1`);
-    const a = found?.data?.[0];
-    if (!a) return null;
-    if (w >= 0.9) this.anchorIds.push(a.id); // tes artistes les plus likés servent aussi de référence de style
-    await this.open({ id: a.id, name: a.name }, w);
-    return a;
+  /** Agrandit le couloir autour de l'artiste qui te ressemble le plus et qui n'a pas encore servi. */
+  async extend() {
+    this.stepped ??= new Set();
+    const list = [...this.lane.entries()].filter(([k]) => !this.stepped.has(k) && !this.seeds.has(k) && !this.penalized.has(k)).map(([k, w]) => ({ k, s: 3 * mind.guess(k).v + w / Math.max(1, this.cut) }));
+    const next = list.sort((a, b) => b.s - a.s)[0];
+    if (!next) return false;
+    this.stepped.add(next.k);
+    this.addSeed(next.k, 1);
+    await this.widenLane(next.k, 1);
+    await this.harvest(3, [{ key: next.k, name: next.k, w: 2 }]);
+    return true;
   }
 
   async refill() {
@@ -935,7 +921,8 @@ export class RadarStation {
   onTrack(track, prev, contextUri) {
     if (!this.active) return;
     const info = prev && !this.dropped.has(prev.uri) && this.tracks.get(prev.uri);
-    if (info) {
+    // Passé par un bouton (« changer d'ambiance », « je m'en lasse ») : ce n'est pas un avis sur le son.
+    if (info && !info.muted) {
       // Selon le moment où tu passes : tout de suite = non, tôt = bof, en partie = neutre, jusqu'au bout = oui.
       const kind = listenKind(prev.listened, prev.duration);
       // Le modèle apprend de cette écoute (jusqu'au bout = oui, passé tout de suite = non).
@@ -963,12 +950,13 @@ export class RadarStation {
         const fresh = !this.seeds.has(info.key);
         // L'artiste compte un peu (on ne suppose pas que tu aimes toute sa discographie).
         this.addSeed(info.name, near ? (info.familiar ? 0.3 : 0.5) : 0.15);
-        if (near && fresh) this.widenLane(info.name, 0.4).catch(() => {});
+        if (near && fresh) this.widenLane(info.name, this.wide ? 0.15 : 0.4).catch(() => {});
       } else if (kind === "part") this.addSeed(info.name, near ? 0.3 : 0.1);
       // Part de découvertes : elle monte quand tu les écoutes, baisse quand tu les passes.
       if (!info.familiar) {
         const delta = { full: 0.04, part: 0.01, skip: -0.05, quick: -0.08 }[kind] ?? 0;
-        this.share = Math.max(0.15, Math.min(0.5, this.share + delta));
+        const wish = newShare();
+        this.share = Math.max(wish - 0.15, Math.min(Math.min(1, wish + 0.15), this.share + delta));
       }
       for (const k of info.seeds ?? []) {
         const s = this.seeds.get(k);
@@ -976,21 +964,12 @@ export class RadarStation {
         if (kind === "full") s.w = Math.min(3, s.w * 1.15);
         else cool(s, k === norm(this.anchor) ? 1.2 : 0.5); // l'ancre de la session reste l'ancre
       }
-      if (kind === "skip" || kind === "quick") this.artistCount.set(info.key, 2); // plus de titre de cet artiste
-      if (info.familiar) {
-        if ((kind === "full" || kind === "part") && info.name) this.openFamiliar(info, kind === "full" ? 0.9 : 0.5).catch(() => {});
-      } else if (kind === "quick") {
-        // Passé tout de suite : cet artiste, ce qu'il a amené et son style baissent nettement.
+      if (kind === "skip" || kind === "quick") this.artistCount.set(info.key, this.perArtist() + (kind === "quick" ? 9 : 0)); // plus de titre de cet artiste
+      if (kind === "quick") {
         this.penalized.add(info.key);
-        for (const f of this.frontier.values()) if (f.from === info.key || f.froms?.has(info.key)) f.w *= 0.2;
-        for (const t of this.pool.values()) if (t.from === info.key || t.froms.has(info.key)) t.w *= 0.2;
         this.tuneStyle(info, 0.6).catch(() => {});
-      } else if (kind === "skip") {
-        for (const f of this.frontier.values()) if (f.from === info.key) f.w *= 0.5;
-        for (const t of this.pool.values()) if (t.from === info.key) t.w *= 0.5;
-      } else {
-        this.open(info, kind === "full" ? 1.2 : 0.6).catch(() => {});
       }
+      if (kind === "skip" || kind === "quick") this.reconsider(info);
     }
     if (track?.uri) {
       const uri = this.identify(track);
@@ -998,10 +977,6 @@ export class RadarStation {
         this.foreign = 0;
         this.heard.add(uri);
         this.ahead.delete(uri);
-        this.played.add(track.uri);
-        const list = [...this.played].slice(-KEEP);
-        this.played = new Set(list);
-        localStorage.setItem(PLAYED_KEY, JSON.stringify(list));
       } else if (contextUri || ++this.foreign >= 2) {
         // Tu as lancé une playlist, un album, le DJ… ou deux titres d'ailleurs à la suite : le Radar s'arrête
         // (et le dit, pour que tu ne te demandes pas pourquoi ses boutons ont disparu).
@@ -1022,15 +997,7 @@ export class RadarStation {
   async moreLikeThis(uri) {
     const info = this.active && this.tracks.get(uri);
     if (!info) return;
-    let key = info.key;
-    if (info.familiar) {
-      // Titre liké : on retrouve l'artiste sur Deezer pour explorer ses voisins.
-      const a = await this.openFamiliar(info, 3).catch(() => null);
-      if (a?.name) key = norm(a.name);
-    } else {
-      await this.open(info, 3).catch(() => {});
-    }
-    for (const f of this.frontier.values()) if (info.from && f.from === info.from) f.w *= 1.5; // ses « frères » aussi
+    const key = info.key;
     await this.tuneStyle(info, 1.6);
     // Les 3 prochains choix viennent de CE titre (ses featurings, son artiste), et ce qui était prévu laisse la place.
     const obj = this.objects.get(uri);
@@ -1038,6 +1005,8 @@ export class RadarStation {
     if (obj) await this.enrichTrack(obj.name, obj.artists?.[0]?.name).catch(() => null);
     this.addSeed(info.name, 1);
     this.focus = { key: tkey ?? key, artist: key, left: 3 };
+    await this.widenLane(info.name, 0.6).catch(() => {});
+    await this.harvest(3, [{ key: tkey ?? key, name: info.name, w: 3 }]).catch(() => {});
     this.retune();
   }
 
@@ -1062,6 +1031,7 @@ export class RadarStation {
   async notMyMood(uri) {
     const info = this.active && this.tracks.get(uri);
     if (!info) return false;
+    info.muted = true;
     this.epoch++; // ce qui était en préparation pour l'ancienne ambiance ne sera pas ajouté
     const epoch = this.epoch;
     const session = this.session;
@@ -1070,14 +1040,6 @@ export class RadarStation {
     for (const k of info.seeds ?? []) {
       const s = this.seeds.get(k);
       if (s) s.w *= 0.3;
-    }
-    for (const f of this.frontier.values()) {
-      if (f.from === info.key || f.froms?.has(info.key)) f.w *= 0.1;
-      else if (info.from && f.from === info.from) f.w *= 0.4;
-    }
-    for (const t of this.pool.values()) {
-      if (norm(t.artist) === info.key || t.from === info.key || t.froms.has(info.key)) t.w *= 0.1;
-      else if (info.from && (t.from === info.from || t.froms.has(info.from))) t.w *= 0.4;
     }
     await this.tuneStyle(info, 0.35);
     // Une vraie autre ambiance, prise dans tes écoutes (si tu en as une).
@@ -1238,6 +1200,35 @@ export class RadarStation {
     return null;
   }
 
+  /**
+   * Un titre vient d'être passé : ce qui était prévu et lui ressemble trop est retiré tout de suite,
+   * au lieu d'attendre que les huit titres de « À suivre » soient passés un par un.
+   */
+  reconsider(skipped) {
+    const out = [...this.ahead].filter((u) => {
+      const t = this.tracks.get(u);
+      if (!t || t.familiar || this.h.isSent?.(u)) return false;
+      if (this.penalized.has(t.key) || t.key === skipped.key) return true;
+      const g = mind.guess(t.name);
+      return g.v < -0.25 && g.sure > 0.6;
+    });
+    if (!out.length) return;
+    out.forEach((u) => this.ahead.delete(u));
+    this.h.onUnplan?.(out);
+  }
+
+  /** « Je m'en lasse » : ce son se repose trois mois, et on passe au suivant. L'ambiance ne change pas. */
+  weary(uri) {
+    const info = this.active && this.tracks.get(uri);
+    if (!info) return false;
+    const o = this.objects.get(uri);
+    mind.weary({ uri, title: o?.name ?? "", artist: o?.artists?.[0]?.name ?? info.name });
+    info.muted = true;
+    this.artistCount.set(info.key, this.perArtist() + 9);
+    this.reconsider(info);
+    return true;
+  }
+
   /** Renforce (×k > 1) ou affaiblit (k < 1) le genre de cet artiste dans le profil de style. */
   async tuneStyle(info, k) {
     if (!info.id || info.familiar) return;
@@ -1252,6 +1243,10 @@ export class RadarStation {
   /** Un titre du Radar liké : on creuse fort de ce côté. */
   onLike(uri) {
     const info = this.active && this.tracks.get(uri);
-    if (info) this.open(info, 2.5).catch(() => {});
+    if (!info) return;
+    this.addSeed(info.name, 1.5);
+    const o = this.objects.get(uri);
+    if (o) this.addTrackSeed(o, 2);
+    this.widenLane(info.name, 0.5).catch(() => {});
   }
 }

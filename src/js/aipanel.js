@@ -2,6 +2,7 @@
 
 import { ai } from "./ai.js";
 import { learner } from "./learn.js";
+import { mind } from "./mind.js";
 
 function h(tag, className, ...children) {
   const n = document.createElement(tag);
@@ -149,10 +150,13 @@ export class AiPanel {
     // --- Ce que le modèle local a appris (marche aussi sans clé) ---
     const m = learner.summary();
     const learned = m.weights.slice(1).sort((a, b) => b.w - a.w);
+    const pg = mind.progress();
+    const pct = (x) => Math.round((100 * x.kept) / x.n);
+    const trend = pg.week.n >= 8 ? ` Cette semaine tu as gardé ${pct(pg.week)} % de ses découvertes${pg.before.n >= 8 ? ` (${pct(pg.before)} % la semaine d'avant)` : ""}.` : "";
     parts.push(h("section", "ai-sec",
       h("b", "kg-step-title", "Ce que l'algorithme a appris de toi"),
       m.n
-        ? h("p", "kg-hint", `Entraîné sur ${m.n} écoute${m.n > 1 ? "s" : ""} du Radar. Les indices qui comptent le plus pour toi :`)
+        ? h("p", "kg-hint", `Entraîné sur ${m.n} écoute${m.n > 1 ? "s" : ""} du Radar. ${trend ? trend.trim() + " " : ""}Les indices qui comptent le plus pour toi :`)
         : h("p", "kg-hint", "Il s'entraîne à chaque son du Radar que tu écoutes ou passes."),
       m.n ? h("div", "ai-weights", ...learned.slice(0, 4).map((x) => h("span", `ai-chip${x.w < 0 ? " neg" : ""}`, `${x.w >= 0 ? "▲" : "▼"} ${x.name}`))) : null));
 

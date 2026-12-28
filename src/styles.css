@@ -1662,7 +1662,7 @@ body.album-open #search { display: none !important; }
 .lp-empty { margin: 0; font-size: 12.5px; color: var(--text-2); }
 
 /* Ambiance du Radar, sous le titre : « Plus comme ça » / « Pas mon mood » */
-.mood-actions { display: inline-flex; gap: 6px; }
+.mood-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .mood-btn {
   position: relative;
   display: inline-flex;

@@ -3,6 +3,7 @@
 // Tout passe par ce que l'appli prête déjà au thème (this.a) ou par les boutons du thème Verre,
 // qui reste en place, caché : rien n'est dupliqué, les deux thèmes font exactement la même chose.
 
+import { createForest } from "./ascii-forest.js";
 import * as sp from "./api.js";
 
 const tauri = () => window.__TAURI__;
@@ -1111,16 +1112,12 @@ export function installMore(Theme, u) {
 
   // -- Radar
 
-  // Le Radar : un vortex de milliers de petits glyphes (une galaxie vue en perspective, balayée par un
-  // faisceau, avec un cœur « opale »), et dessous les caps : une carte ronde par idée de mix (rap fr,
-  // latino, r&b…), à l'effigie de ton artiste du coin. Viser une carte « accorde » le vortex sur elle.
-  const SCN = { cw: 4.5, ch: 6.8, data: "01+*=<>/\\#%$&@?:;xo", fps: 28 };
-  const hash2 = (x, y) => {
-    let h = (x * 374761393 + y * 668265263) | 0;
-    h = (h ^ (h >>> 13)) * 1274126177;
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
+  // Le Radar : une forêt de nuit et son cerf-esprit (voir ascii-forest.js), et dessous les caps : une
+  // carte ronde par idée de mix (rap fr, latino, r&b…), à l'effigie de ton artiste du coin. Viser une
+  // carte fait fleurir les bois du cerf à sa couleur.
   const capHue = (i) => ((i * 47) % 68) - 34; // teinte d'un cap, en écart à la couleur de la pochette
+  // Dose de neuf du Radar : la part de titres que tu n'as jamais entendus.
+  const DOSES = [[0.4, "mes sons", "Surtout tes sons à toi, ceux que tu n'as pas écoutés depuis longtemps"], [0.75, "équilibre", "Trois découvertes pour un de tes sons"], [1, "que du neuf", "Rien que des titres jamais entendus"]];
   const hueOf = ([r0, g0, b0]) => {
     const mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0);
     let h = 0;
@@ -1130,14 +1127,37 @@ export function installMore(Theme, u) {
 
   P.radarBlock = function (fy) {
     const b = el("div", "rwrap");
-    b.innerHTML = `<section class="radar"><div class="scn"><canvas class="rdg"></canvas><canvas class="rdr"></canvas></div><div class="rtx"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></section>`;
+    b.innerHTML = `<section class="radar"><div class="scn"><canvas class="rdg"></canvas><canvas class="rdr"></canvas></div><div class="rtx"><div class="kind">// RADAR OPALE</div><div class="rt"><span class="rcap">cap &gt;</span> <b class="rname glow"></b></div><div class="rs"></div><div class="rst"></div><div class="racts"><button class="btn pri rgo"></button><button class="btn ralt" title="Lance le Radar dans l'ambiance du titre que tu écoutes">depuis le son en cours</button></div><div class="rdose"><span>dose de neuf</span></div><label class="filter rask"><span>&gt;</span><input placeholder="demande au radar… « un truc posé pour bosser », « de la drill UK »" spellcheck="false" autocomplete="off"><button class="lt">ok</button></label></div></section>`;
     this.radarEl = b;
     this.radarFy = fy;
     this.radarSeeds = fy.data?.radar ?? null;
     this.radarHover = null;
     this.radarPick = null;
     this.radarOrder = "";
-    this.radarFx = { t: 0, at: 0, beam: 0, tune: 0, hue: 0, word: "opale", parts: [] };
+    this.forest ??= createForest();
+    // Le cerf suit la souris, et répond quand on clique dans la forêt.
+    const scn = b.querySelector(".scn");
+    const cv = b.querySelector(".rdr");
+    b.querySelector(".radar").addEventListener("pointermove", (e) => {
+      const box = cv.getBoundingClientRect();
+      const q = box.width / (cv.clientWidth || 1); // l'interface peut être agrandie
+      this.radarMouse = [(e.clientX - box.left) / q, (e.clientY - box.top) / q];
+    });
+    b.querySelector(".radar").addEventListener("pointerleave", () => (this.radarMouse = null));
+    this.radarMouse = null;
+    scn.onclick = () => this.forest.call();
+    const dose = b.querySelector(".rdose");
+    for (const [v, label, title] of DOSES) {
+      const btn = el("button", "", label);
+      btn.title = title;
+      btn.dataset.v = v;
+      btn.onclick = () => {
+        fy.h.setRadarNew?.(v);
+        this.paintRadar();
+      };
+      dose.append(btn);
+    }
+    dose.hidden = !fy.h.setRadarNew;
     const go = b.querySelector(".rgo");
     const alt = b.querySelector(".ralt");
     const busy = async (btn, fn) => {
@@ -1209,7 +1229,7 @@ export function installMore(Theme, u) {
     return b;
   };
 
-  /** La carte d'un cap. Survol = le vortex s'accorde dessus, clic = le Radar s'y rend. */
+  /** La carte d'un cap. Survol = la forêt prend sa couleur, clic = le Radar s'y rend. */
   P.radarCard = function (c) {
     const fy = this.radarFy;
     const card = el("button", "capc", `<span class="cpl"><span class="cring"></span><span class="cgo">|&gt;</span></span><span class="ct"></span><span class="cs"></span>`);
@@ -1310,6 +1330,12 @@ export function installMore(Theme, u) {
     b.classList.toggle("live", live);
     this.radarCaps = caps;
     this.radarCur = cur?.id ?? null;
+    // Le pelage du cerf s'écrit avec les noms de tes artistes.
+    const names = [...new Set([...(this.radarSeeds ?? []).map((x) => x.name), ...caps.flatMap((c) => c.mine ?? [])])].slice(0, 24);
+    this.radarWords = names.length ? names.map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}&' ]+/gu, "").trim()).filter(Boolean).join("·") + "·" : "";
+    const share = fy.h.radarNew?.() ?? 0.75;
+    const near = DOSES.reduce((m, d) => (Math.abs(d[0] - share) < Math.abs(m[0] - share) ? d : m))[0];
+    b.querySelectorAll(".rdose button").forEach((x) => x.classList.toggle("on", +x.dataset.v === near));
 
     // Les cartes : tes caps d'abord (du plus au moins écouté), puis ceux à explorer.
     const hue0 = hueOf(this.eng.accent());
@@ -1380,10 +1406,10 @@ export function installMore(Theme, u) {
       state = `<span class="acc">[on]</span> en écoute · ${count}`;
     } else {
       text = caps.length
-        ? `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi. une envie précise aujourd'hui ? choisis un cap juste en dessous.`
-        : `une radio sans fin qui mêle tes favoris et des découvertes, et qui apprend de toi : ce que tu écoutes jusqu'au bout l'emmène plus loin, ce que tu passes l'en éloigne.`;
-      const names = (this.radarSeeds ?? []).slice(0, 3).map((x) => x.name);
-      state = ready ? `<span class="acc">[ok]</span> pour commencer : ${esc(names.join(", "))}…` : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
+        ? `il part chaque fois d'un autre de tes artistes, ne te remet pas ce que tu viens d'entendre, et apprend de ce que tu gardes. une envie précise ? choisis un cap en dessous.`
+        : `il part chaque fois d'un autre de tes artistes, ne te remet pas ce que tu viens d'entendre, et apprend : ce que tu gardes l'emmène plus loin, ce que tu passes l'en éloigne.`;
+      const kept = fy.h.radarProgress?.();
+      state = ready ? `<span class="acc">[ok]</span> ${kept ? esc(kept) : "prêt à partir"}` : `<span class="dim">[..] le radar repère des artistes pour toi…</span>`;
     }
     b.querySelector(".rname").textContent = name;
     b.querySelector(".rs").innerHTML = text;
@@ -1395,154 +1421,29 @@ export function installMore(Theme, u) {
     if (this.active && this.radarEl?.isConnected) this.paintRadar();
   };
 
-  /** Dessine le vortex (voir SCN) : les bras en spirale, le faisceau, le cœur, la poussière qui y tombe. */
-  P.drawRadar = function (now = performance.now()) {
+  /** Dessine la forêt et son cerf : ~25 images par seconde, moins quand l'app est occupée ou l'écran très fin. */
+  P.drawRadar = function (now = performance.now(), kick = 0) {
     const b = this.radarEl;
-    const fx = this.radarFx;
-    if (!b?.isConnected || !fx) return;
-    const cv = b.querySelector(".rdr");
-    if (!cv.offsetParent || now - fx.at < (this.eng.busy() ? 70 : SCN.fps)) return;
-    const dt = Math.min(0.1, (now - (fx.at || now)) / 1000);
-    fx.at = now;
-    const W = cv.clientWidth;
-    const H = cv.clientHeight;
-    if (W < 40 || H < 40) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
-      cv.width = Math.round(W * dpr);
-      cv.height = Math.round(H * dpr);
-    }
-    const live = b.classList.contains("live");
+    const cv = b?.querySelector(".rdr");
+    if (!b?.isConnected || !cv?.offsetParent) return;
+    this.radarKick = Math.max(kick || 0, (this.radarKick ?? 0) * 0.9);
+    if (now - (this.radarAt ?? 0) < (this.eng.busy() ? 70 : window.devicePixelRatio > 1.6 ? 46 : 34)) return;
+    this.radarAt = now;
     const caps = this.radarCaps ?? [];
-    const aimId = this.radarHover ?? this.radarPick ?? this.radarCur;
-    const aimAt = caps.findIndex((c) => c.id === aimId);
-    const picking = !!this.radarPick;
-    fx.t += dt;
-    const t = fx.t;
-    fx.beam = (fx.beam + dt * (picking ? 4.2 : live ? 1.9 : 0.8)) % (Math.PI * 2);
-    const k = parseFloat(this.$("logo").style.getPropertyValue("--k")) || 0; // le battement du son
-
-    // Accord sur le cap visé : la teinte glisse vers la sienne, les bras s'écrivent avec les lettres de son nom.
-    const hue0 = hueOf(this.eng.accent());
-    fx.tune += ((aimAt >= 0 ? 1 : 0) - fx.tune) * Math.min(1, dt * 5);
-    if (aimAt >= 0) {
-      fx.hue += (capHue(aimAt) * 1.6 - fx.hue) * Math.min(1, dt * 5);
-      fx.word = caps[aimAt].label.replace(/[^a-zà-ÿ&]/gi, "") || "opale";
-    } else fx.hue += (0 - fx.hue) * Math.min(1, dt * 3);
-    const tune = fx.tune;
-    const hueB = hue0 + fx.hue;
-    const word = fx.word;
-
-    // Géométrie : une ellipse (disque couché), décalée vers la droite pour laisser le texte respirer.
-    const wide = W > 760;
-    const cx = wide ? W * 0.64 : W / 2;
-    const cy = H / 2;
-    const rx = Math.max(110, Math.min(wide ? W * 0.33 : W / 2 - 16, 430));
-    const ry = Math.max(56, Math.min(H / 2 - 14, rx * 0.4));
-
-    // La poussière : des grains qui spiralent du bord vers le cœur ; plus vite quand on vise un cap.
-    const want = live ? 190 : 150;
-    while (fx.parts.length < want) fx.parts.push({ a: Math.random() * 6.283, r: 0.2 + Math.random() * 0.95, v: 0.04 + Math.random() * 0.1 });
-    const rush = 1 + tune * 2.4 + (live ? 0.8 : 0) + (picking ? 3 : 0);
-    const pmap = new Map();
-    for (const p of fx.parts) {
-      p.r -= p.v * dt * rush;
-      p.a += dt * (0.3 + (1.1 - p.r) * 0.9) * (1 + tune);
-      if (p.r < 0.05) {
-        p.r = 1 + Math.random() * 0.18;
-        p.a = Math.random() * 6.283;
-      }
-      pmap.set(Math.floor((cx + Math.cos(p.a) * p.r * rx) / SCN.cw) + Math.floor((cy + Math.sin(p.a) * p.r * ry) / SCN.ch) * 4096, 1);
-    }
-
-    const g = cv.getContext("2d");
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, W, H);
-    g.font = `700 7.4px ${u.MONO}`;
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    const cols = Math.floor(W / SCN.cw);
-    const rows = Math.floor(H / SCN.ch);
-    const coreR = 30 + k * 9 + 3 * Math.sin(t * 1.6) + tune * 5;
-    const twist = 2.6 + tune * 0.5;
-    const spin = t * 0.25 + (fx.spin = (fx.spin ?? 0) + dt * (tune * 0.9 + (picking ? 2.5 : 0)));
-    const DATA = SCN.data;
-    for (let yy = 0; yy < rows; yy++) {
-      const py = (yy + 0.5) * SCN.ch;
-      const v = (py - cy) / ry;
-      for (let xx = 0; xx < cols; xx++) {
-        const px = (xx + 0.5) * SCN.cw;
-        const uu = (px - cx) / rx;
-        const r = Math.hypot(uu, v);
-        const n = hash2(xx, yy);
-        let lum = 0;
-        let hue = hueB;
-        let sat = 84;
-        let chr = "";
-        let solid = 0; // 1 = matière pleine (cœur, faisceau) ; 2 = points nets ; 0 = semis d'autant plus serré que c'est lumineux
-        if (r < 1.12) {
-          let ang = Math.atan2(v, uu);
-          if (ang < 0) ang += Math.PI * 2;
-          let lag = fx.beam - ang;
-          if (lag < 0) lag += Math.PI * 2;
-          // deux bras en spirale qui tournent, plus denses vers le cœur ; le bord s'effiloche
-          const arm = 0.5 + 0.5 * Math.cos(2 * (ang - Math.log(r + 0.06) * twist) - spin);
-          const edge = Math.min(1, Math.max(0, (1.12 - r) * 4));
-          const a4 = arm * arm * arm * arm;
-          lum = (0.02 + (0.34 + tune * 0.16) * a4 * (1 - r * 0.45) + (1 - r) * (1 - r) * 0.24) * edge;
-          hue = hueB + (arm - 0.5) * 34 - r * 14;
-          if (tune > 0.3 && a4 > 0.35) chr = word[(xx + yy * 3) % word.length];
-          // le faisceau : un trait net, puis une traîne qui s'éteint
-          if (r < 1.02) {
-            const sweep = Math.exp(-lag * 2.2) * Math.min(1, r * 5);
-            lum += sweep * 0.5;
-            sat -= sweep * 30;
-            if (lag * r * rx < 3.2) {
-              lum += 0.7;
-              solid = 1;
-            }
-          }
-        } else if (n > 0.982) {
-          lum = 0.1 + 0.26 * (0.5 + 0.5 * Math.sin(t * 0.9 + n * 90)); // quelques étoiles autour
-          solid = 2;
-        }
-        // le cœur
-        const dc = Math.hypot(px - cx, (py - cy) * 1.2);
-        if (dc < coreR * 2.4) {
-          const c = Math.exp(-(dc * dc) / (coreR * coreR * 0.7));
-          lum += c * (1.25 + k * 0.3);
-          sat -= c * 50;
-          if (c > 0.3) {
-            solid = 1;
-            chr = (tune > 0.5 ? word : "opale")[(xx + yy * 2) % (tune > 0.5 ? word.length : 5)];
-          }
-        }
-        if (pmap.has(xx + yy * 4096)) {
-          lum = Math.max(lum, 0.72 + tune * 0.25);
-          chr = tune > 0.5 ? "*" : "+";
-          solid = 1;
-        }
-        if (lum < 0.03) continue;
-        if (!solid && n > lum * 2.3 + 0.04) continue;
-        lum = Math.min(1, solid ? lum : 0.2 + lum * 1.1);
-        const tw = solid === 1 ? 1 : 0.72 + 0.28 * Math.sin(t * 2.2 + n * 50);
-        const m = (n * 7919) % 1;
-        const ch = (chr && lum > 0.36 ? chr : "") || (solid === 2 || lum < 0.4 ? (m < 0.5 ? "." : "·") : lum < 0.62 ? ":+*"[(m * 3) | 0] : DATA[(m * DATA.length) | 0]);
-        g.fillStyle = lum > 0.94 ? "#fff" : `hsl(${((hue | 0) + 720) % 360} ${Math.max(0, sat) | 0}% ${(14 + lum * tw * 66) | 0}%)`;
-        g.fillText(ch, px, py);
-      }
-    }
-    // le halo : la même image, floue, glissée dessous (c'est lui qui fait « briller » les glyphes)
-    const glow = b.querySelector(".rdg");
-    if (glow) {
-      if (glow.width !== cv.width || glow.height !== cv.height) {
-        glow.width = cv.width;
-        glow.height = cv.height;
-      }
-      const g2 = glow.getContext("2d");
-      g2.clearRect(0, 0, glow.width, glow.height);
-      g2.drawImage(cv, 0, 0);
-    }
+    const aimAt = caps.findIndex((c) => c.id === (this.radarHover ?? this.radarPick ?? this.radarCur));
+    const r = this.radarFy?.h.radar;
+    this.forest.draw(cv, b.querySelector(".rdg"), {
+      live: b.classList.contains("live"),
+      picking: !!this.radarPick,
+      aim: aimAt >= 0 ? (caps[aimAt].label.replace(/[^a-zà-ÿ0-9&]/gi, "") ? caps[aimAt].label : "opale") : "",
+      hue: hueOf(this.eng.accent()),
+      hueAim: aimAt >= 0 ? capHue(+(this.radarCapEls?.get(caps[aimAt].id)?.dataset.i ?? aimAt)) : 0, // la même teinte que sa carte
+      words: this.radarWords,
+      mouse: this.radarMouse,
+      kick: this.radarKick,
+      count: r?.active ? r.count : 0,
+    }, now);
+    this.radarKick = 0;
   };
 
   /** Appelé dix fois par seconde par le thème : petites animations de ces pages. */

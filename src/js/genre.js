@@ -4,7 +4,8 @@
 // un genre (Rap, R&B, Pop, Afro, Électro…). Le genre d'un artiste = celui qui revient le plus dans
 // ses derniers albums. Gardé en mémoire (un artiste ne change pas de genre du jour au lendemain).
 
-const { invoke } = window.__TAURI__.core;
+import { deezer } from "./deezer.js";
+
 const CACHE_KEY = "dzGenres";
 const MAX = 800;
 
@@ -33,8 +34,7 @@ export function artistGenre(deezerId) {
   if (cache.has(key)) return Promise.resolve(cache.get(key));
   if (jobs.has(key)) return jobs.get(key);
   const job = (async () => {
-    const r = JSON.parse(await invoke("deezer", { path: `/artist/${deezerId}/albums?limit=8` }));
-    if (r?.error) throw new Error("Deezer indisponible"); // pas de « genre inconnu » gardé à tort
+    const r = await deezer(`/artist/${deezerId}/albums?limit=8`); // un refus lève une erreur : pas de « genre inconnu » gardé à tort
     const counts = new Map();
     for (const al of r?.data ?? []) if (al?.genre_id > 0) counts.set(al.genre_id, (counts.get(al.genre_id) ?? 0) + 1);
     const g = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
